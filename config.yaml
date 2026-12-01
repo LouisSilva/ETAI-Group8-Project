@@ -10,6 +10,8 @@ data:
     test: "./data/test.csv"
     clients: "./data/clientes.csv"
     sample_submission: "./data/sample_submission.csv"
+  # clientes.csv is joined to every purchase (train, test, new purchases) before cleaning
+  join_clients: {key: "customer_id", prefix: "client_"}
 
 
 diagnostics:
@@ -20,76 +22,129 @@ diagnostics:
 
 
 cleaning:
-  train: # As in, the train.csv
-    date_format: "%Y-%m-%d"
-    rename_columns: # Renames columns via the rule: "old column name": "new column name"
-      "Total a Pagar": "total_amount_payable"
-      "Total Bruto": "gross_total"
-      "Total Liquido": "net_total"
-      "Total Imp_": "total_tax"
-      "Total Portes": "total_shipping"
-      "Total Desc_ Global": "total_global_discount"
-      "Total Desc_ Linha": "total_line_item_discount"
-      "Custo": "cost"
-      "N_ Detalhes": "details_count"
-    
-    # Negative values that are the right number with a wrong sign -> absolute value.
-    sign_flip_columns: ["spend_365d", "prior_mean_purchase_value"]
+  # Rules applied to the purchases after the customer columns are joined
+  # (train.csv, test.csv and new purchases alike)
+  date_format: "%Y-%m-%d"
+  rename_columns: # Renames columns via the rule: "old column name": "new column name"
+    "Total a Pagar": "total_amount_payable"
+    "Total Bruto": "gross_total"
+    "Total Liquido": "net_total"
+    "Total Imp_": "total_tax"
+    "Total Portes": "total_shipping"
+    "Total Desc_ Global": "total_global_discount"
+    "Total Desc_ Linha": "total_line_item_discount"
+    "Custo": "cost"
+    "N_ Detalhes": "details_count"
 
-    column_types:
-      # Columns that we force to be integers (e.g., counts, identifiers, etc.)
-      int: ["details_count", "invoice_count_current_purchase", "days_since_previous_purchase", 
-        "customer_tenure_days", "prior_purchase_count", "purchase_count_30d", "purchase_count_90d", 
-        "purchase_count_180d", "purchase_count_365d"]
-      # Columns that we want to be dates
-      date: ["purchase_date"]
-    
-    # Fishy codes that mean "unknown" -> NaN. 1e9 is the only value above one million in these columns.
-    placeholder_values:
-      prior_mean_purchase_value: [1000000000]
-      spend_365d: [1000000000]
+  # Negative values that are the right number with a wrong sign -> absolute value.
+  sign_flip_columns: ["spend_365d", "prior_mean_purchase_value"]
 
-    domain_rules:
-      total_amount_payable: {min: 0}
-      gross_total: {min: 0}
-      net_total: {min: 0}
-      total_tax: {min: 0}
-      total_shipping: {min: 0}
-      total_global_discount: {min: 0}
-      total_line_item_discount: {min: 0}
-      cost: {min: 0}
-      details_count: {min: 1}
-      invoice_count_current_purchase: {min: 1}
-      repeat_purchase_90d: {min: 0, max: 1}
-      spend_next_90d: {min: 0}
-      days_since_previous_purchase: {min: 0}
-      customer_tenure_days: {min: 0}
-      prior_purchase_count: {min: 0}
-      prior_total_spend: {min: 0}
-      prior_mean_purchase_value: {min: 0}
-      prior_std_purchase_value: {min: 0}
-      prior_min_purchase_value: {min: 0}
-      prior_max_purchase_value: {min: 0}
-      prior_mean_gap_days: {min: 0}
-      prior_std_gap_days: {min: 0}
-      purchase_count_30d: {min: 0}
-      spend_30d: {min: 0}
-      purchase_count_90d: {min: 0}
-      spend_90d: {min: 0}
-      purchase_count_180d: {min: 0}
-      spend_180d: {min: 0}
-      purchase_count_365d: {min: 0}
-      spend_365d: {min: 0}
-      customer_id: {min: 0}
-      ID: {min: 0}
-      
-  clients: # As in, the clientes.csv
-    date_format: "%Y"
-    column_types:
-      int: ["customer_id"]
-      date: ["customer_since_year"]
-    domain_rules:
-      customer_id: {min: 0}
+  # Columns that are always empty carry no information -> removed
+  drop_columns: ["client_customer_type"]
+
+  column_types:
+    # Columns that we force to be integers (e.g., counts, identifiers, etc.)
+    int: ["details_count", "invoice_count_current_purchase", "days_since_previous_purchase",
+      "customer_tenure_days", "prior_purchase_count", "purchase_count_30d", "purchase_count_90d",
+      "purchase_count_180d", "purchase_count_365d", "client_customer_since_year"]
+    # Columns that we want to be dates
+    date: ["purchase_date"]
+
+  # Fishy codes that mean "unknown" -> NaN. 1e9 is the only value above one million in these columns.
+  placeholder_values:
+    prior_mean_purchase_value: [1000000000]
+    spend_365d: [1000000000]
+
+  domain_rules:
+    total_amount_payable: {min: 0}
+    gross_total: {min: 0}
+    net_total: {min: 0}
+    total_tax: {min: 0}
+    total_shipping: {min: 0}
+    total_global_discount: {min: 0}
+    total_line_item_discount: {min: 0}
+    cost: {min: 0}
+    details_count: {min: 1}
+    invoice_count_current_purchase: {min: 1}
+    repeat_purchase_90d: {min: 0, max: 1}
+    spend_next_90d: {min: 0}
+    days_since_previous_purchase: {min: 0}
+    customer_tenure_days: {min: 0}
+    prior_purchase_count: {min: 0}
+    prior_total_spend: {min: 0}
+    prior_mean_purchase_value: {min: 0}
+    prior_std_purchase_value: {min: 0}
+    prior_min_purchase_value: {min: 0}
+    prior_max_purchase_value: {min: 0}
+    prior_mean_gap_days: {min: 0}
+    prior_std_gap_days: {min: 0}
+    purchase_count_30d: {min: 0}
+    spend_30d: {min: 0}
+    purchase_count_90d: {min: 0}
+    spend_90d: {min: 0}
+    purchase_count_180d: {min: 0}
+    spend_180d: {min: 0}
+    purchase_count_365d: {min: 0}
+    spend_365d: {min: 0}
+    customer_id: {min: 0}
+    ID: {min: 0}
+
+  # Rules linking columns of the same row. A rule with set_missing is a sanity rule: where it breaks,
+  # that column is set to NaN. A rule without set_missing is only checked (EDA notebook).
+  consistency_rules:
+    # Invoice identities
+    gross - discounts = net:
+      condition: "abs(gross_total - total_line_item_discount - total_global_discount - net_total) <= 0.01"
+    net + tax = payable:
+      condition: "abs(net_total + total_tax - total_amount_payable) <= 0.01"
+    cost <= net:
+      condition: "cost <= net_total"
+    # Purchase windows are nested and bounded by the whole history
+    spend 30d <= spend 90d:
+      condition: "spend_30d <= spend_90d + 0.01"
+      set_missing: "spend_30d"
+    spend 90d <= spend 180d:
+      condition: "spend_90d <= spend_180d + 0.01"
+      set_missing: "spend_90d"
+    spend 180d <= spend 365d:
+      condition: "spend_180d <= spend_365d + 0.01"
+      set_missing: "spend_180d"
+    spend 365d <= total spend:
+      condition: "spend_365d <= prior_total_spend + 0.01"
+      set_missing: "spend_365d"
+    count 30d <= count 90d:
+      condition: "purchase_count_30d <= purchase_count_90d"
+      set_missing: "purchase_count_30d"
+    count 90d <= count 180d:
+      condition: "purchase_count_90d <= purchase_count_180d"
+      set_missing: "purchase_count_90d"
+    count 180d <= count 365d:
+      condition: "purchase_count_180d <= purchase_count_365d"
+      set_missing: "purchase_count_180d"
+    count 365d <= prior count:
+      condition: "purchase_count_365d <= prior_purchase_count"
+      set_missing: "purchase_count_365d"
+    # Summary of the past purchases
+    min <= mean <= max:
+      condition: "prior_min_purchase_value - 0.01 <= prior_mean_purchase_value <= prior_max_purchase_value + 0.01"
+      set_missing: "prior_mean_purchase_value"
+    max <= total spend:
+      condition: "prior_max_purchase_value <= prior_total_spend + 0.01"
+      set_missing: "prior_max_purchase_value"
+    mean x count = total spend:
+      condition: "abs(prior_mean_purchase_value * prior_purchase_count - prior_total_spend) <= 0.01"
+      set_missing: "prior_mean_purchase_value"
+    # Dates
+    purchase after customer since year:
+      condition: "purchase_date.dt.year >= client_customer_since_year"
+    
+  # TRAINING DATA ONLY (apply_row_removals in main.py): rows removed before modelling.
+  # A row is empty when every purchase column is missing, i.e. every column except the identifiers,
+  # the targets and the customer columns; a duplicate is identical to an earlier row except its ID.
+  row_removals:
+    id_column: "ID"
+    ignore_columns: ["ID", "customer_id", "repeat_purchase_90d", "spend_next_90d"]
+    ignore_prefix: "client_"
 
 
 # Preprocessing is the stuff we do to the dataset for the models, but not for EDA

@@ -85,3 +85,14 @@ def check_recency_rule(df: pd.DataFrame, days_column: str, count_column: str, wi
             f"negative rows, |{days_column}| < {window_days}",
         ],
     )
+
+
+def find_empty_rows(df: pd.DataFrame, ignore_columns: list[str], ignore_prefix: str) -> pd.Series:
+    """True for the rows where every column is missing, apart from `ignore_columns` and the columns starting with `ignore_prefix`."""
+    columns = [col for col in df.columns if col not in ignore_columns and not col.startswith(ignore_prefix)]
+    return df[columns].isna().all(axis=1)
+
+
+def find_duplicate_rows(df: pd.DataFrame, id_column: str) -> pd.Series:
+    """True for the rows identical to an earlier row on every column except `id_column`."""
+    return df.drop(columns=id_column).duplicated(keep="first")
