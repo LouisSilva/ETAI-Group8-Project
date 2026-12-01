@@ -151,40 +151,49 @@ cleaning:
 preprocessing:
   classification_target: "repeat_purchase_90d"
   regression_target: "spend_next_90d"
-  drop_columns: ["ID", "customer_id", "random_noise", "gross_total", "net_total", "total_tax", "cost", "total_shipping", "total_global_discount", "total_line_item_discount", "invoice_count_current_purchase", "details_count"]
+  
+  #drop_columns: ["ID", "customer_id", "random_noise", "gross_total", "net_total", "total_tax", "cost", "total_shipping", "total_global_discount", "total_line_item_discount", "invoice_count_current_purchase", "details_count"]
   # drop_columns: ["ID", "customer_id"]
+  
+  # Identifiers removed before modelling (EDA 2.2). Every other column is kept for feature
+  # selection, which judges its usefulness within each fold.
+  drop_columns: ["ID", "customer_id", "client_company_name", "client_address"]
+
   encoder: "target"
   scaler: "robust"
 
   numeric_imputation:
-    selected_imputer: "iterative"
+    selected_imputer: "simple_imputer"   # options compared in Objective 2: simple_imputer, knn, iterative, random_forest (EDA 2.3)
 
     simple_imputer:
-      strategy: "median"
-      add_indicator: true
+      # Options: "mean", "median", "most_frequent" or "constant" (fill_value, 0 by default)
+      strategy: "median"   # robust to the skewed amounts
+      add_indicator: false   # no lost value is informative (EDA 2.3)
 
     knn:
-      n_neighbours: 5
-      add_indicator: true
+      n_neighbors: 5
+      add_indicator: false
 
     iterative:
       max_iter: 100
-      add_indicator: true
+      add_indicator: false
 
     random_forest:
       n_estimators: 10
       min_samples_leaf: 5
       max_iter: 2
       # n_nearest_features: 10
-      add_indicator: true
+      add_indicator: false
       n_jobs: 1
 
   categorical_imputation:
     selected_imputer: "simple_imputer"
 
     simple_imputer:
-      strategy: "most_frequent"
-      add_indicator: true
+      # Options for categories: "most_frequent" (the most common category of the column) or
+      # "constant" (a category of its own, "missing_value").
+      strategy: "constant"   # a missing location is informative, so it stays distinguishable (EDA 2.3)
+      add_indicator: false
 
 
 split:

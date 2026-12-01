@@ -7,6 +7,7 @@ leaves the data it receives unchanged.
 """
 import numpy as np
 import pandas as pd
+from scipy.stats import chi2_contingency
 
 
 def find_negative_values(df: pd.DataFrame, exclude: list[str] = ()) -> pd.DataFrame:
@@ -96,3 +97,28 @@ def find_empty_rows(df: pd.DataFrame, ignore_columns: list[str], ignore_prefix: 
 def find_duplicate_rows(df: pd.DataFrame, id_column: str) -> pd.Series:
     """True for the rows identical to an earlier row on every column except `id_column`."""
     return df.drop(columns=id_column).duplicated(keep="first")
+
+
+def missingness_vs_target(df: pd.DataFrame, columns: list[str], target: str, rows: dict | None = None) -> pd.DataFrame:
+    """
+    Tests, for each column, whether being missing is linked to a binary `target`: number of missing
+    values, target rate when missing and when present, p-value of the chi-square test of independence
+    and Cramér's V (0 = no link, 1 = perfect link). `rows` ({column: boolean mask}) restricts the test
+    of a column to some rows.
+    """
+    results = {}
+    for col in columns:
+        mask = rows.get(col, slice(None)) if rows else slice(None)
+        missing, y = df.loc[mask, col].isna(), df.loc[mask, target]
+        table = pd.crosstab(missing, y)
+        if table.shape != (2, 2):   # nothing missing, or a single target class
+            continue
+        chi2, p_value, _, _ = chi2_contingency(table, correction=False)
+        results[col] = {
+            "missing": int(missing.sum()),
+            "target rate if missing (%)": round(y[missing].mean() * 100, 1),
+            "target rate if present (%)": round(y[~missing].mean() * 100, 1),
+            "p-value": round(p_value, 3),
+            "Cramér's V": round(np.sqrt(chi2 / table.values.sum()), 3),
+        }
+    return pd.DataFrame(results).T
