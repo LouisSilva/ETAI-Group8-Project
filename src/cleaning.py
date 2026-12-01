@@ -1,8 +1,8 @@
 """Fixes errors in the raw data before any modelling.
 
-`clean_dataset` is the only function the rest of the project calls (main.py, predict.py). It runs
-the cleaning steps in a fixed order: rename columns -> drop empty columns -> correct types 
--> placeholder values -> sign errors -> domain rules.
+`clean_dataset` is the function the rest of the project calls (main.py, predict.py). It runs the
+cleaning steps in a fixed order: rename columns -> drop empty columns -> correct types ->
+placeholder values -> sign errors -> domain rules -> consistency rules.
 
 Each step has its own function, so it can also be used on its own in the EDA notebook. They all
 follow the same rules:
@@ -11,8 +11,11 @@ follow the same rules:
 - Their settings come from the `cleaning:` section of config.yaml. An empty setting means the step
   does nothing.
 - They work row by row (no information from other rows), so there is no leakage and the same
-  cleaning can be applied to train.csv, test.csv or a single purchase. No rows are removed, except 
-  by `apply_row_removals`, which is applied to the training data ONLY.
+  cleaning can be applied to train.csv, test.csv or a single purchase. No rows are removed.
+
+`apply_row_removals` is the exception: it removes the empty and duplicate rows, so it compares rows
+and is not part of `clean_dataset`. main.py applies it to the training data only, after
+`clean_dataset`; data to predict always keeps all its rows.
 """
 import numpy as np
 import pandas as pd
