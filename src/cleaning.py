@@ -136,6 +136,53 @@ def apply_consistency_rules(df: pd.DataFrame, rules: dict) -> pd.DataFrame:
     return pd.DataFrame(report_rows).set_index("rule")
 
 
+def apply_derived_values(df: pd.DataFrame, rules: dict) -> pd.DataFrame:
+    """
+    Fills missing values that can be computed exactly from other columns of the same row. Each rule
+    {name: {"column": ..., "formula": ..., "where": ...}} fills `column` where it is missing, `where`
+    holds and `formula` can be computed (pandas `eval` expressions on the columns). Rules run in
+    order, so a value filled by one rule can be used by the next. Returns the values filled per rule.
+    """
+    report_rows = []
+    for name, rule in rules.items():
+        col, expressions = rule["column"], rule["formula"] + " " + rule.get("where", "")
+        columns = [c for c in df.columns if re.search(rf"\b{re.escape(c)}\b", expressions)]
+        data = df[columns].astype({c: float for c in df[columns].select_dtypes("number").columns})
+
+        value = data.eval(rule["formula"], engine="python")
+        applies = data.eval(rule["where"], engine="python").fillna(False).astype(bool) if rule.get("where") else True
+        fill = df[col].isna() & applies & value.notna()
+
+        if pd.api.types.is_integer_dtype(df[col]):   # counts and days stay whole numbers
+            value = value.round()
+        df.loc[fill, col] = value[fill]
+        report_rows.append({"rule": name, "column": col, "filled": int(fill.sum())})
+
+    return pd.DataFrame(report_rows).set_index("rule")
+
+
+def check_derived_values(df: pd.DataFrame, rules: dict, tolerance: float = 0.01) -> pd.DataFrame:
+    """
+    For each rule of `apply_derived_values`: on the rows where the column is known, how often the
+    formula gives the same value, and how many missing values the rule could fill.
+    """
+    results = {}
+    for name, rule in rules.items():
+        col, expressions = rule["column"], rule["formula"] + " " + rule.get("where", "")
+        columns = [c for c in df.columns if re.search(rf"\b{re.escape(c)}\b", expressions)] + [col]
+        data = df[columns].astype({c: float for c in df[columns].select_dtypes("number").columns})
+
+        value = data.eval(rule["formula"], engine="python")
+        applies = data.eval(rule["where"], engine="python").fillna(False).astype(bool) if rule.get("where") else True
+        observed = applies & data[col].notna() & value.notna()
+        results[name] = {
+            "rows where both are known": int(observed.sum()),
+            "formula matches": int(((data[col] - value).abs() <= tolerance)[observed].sum()),
+            "missing values it can fill": int((applies & data[col].isna() & value.notna()).sum()),
+        }
+    return pd.DataFrame(results).T
+
+
 def apply_row_removals(df: pd.DataFrame, rules: dict) -> pd.DataFrame:
     """
     TRAINING DATA ONLY. Removes, in place, the empty rows (every purchase column missing) and then
@@ -177,5 +224,8 @@ def clean_dataset(df: pd.DataFrame, cleaning_config: dict) -> pd.DataFrame:
 
     # Apply the consistency rules and set the impossible values to NaN
     apply_consistency_rules(out, cleaning_config.get("consistency_rules", {}))
+
+    # Use derived values rules to fill missing values that can be computed exactly from other columns
+    apply_derived_values(out, cleaning_config.get("derived_values", {}))
 
     return out

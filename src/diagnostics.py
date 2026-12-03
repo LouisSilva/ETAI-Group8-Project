@@ -1,5 +1,4 @@
-"""
-Data diagnostics: checks that measure problems in the data, without changing it.
+"""Data diagnostics: checks that measure problems in the data, without changing it.
 
 Used in the EDA notebook (notebooks/EDA.ipynb), not by main.py. Each finding becomes a rule in
 config.yaml, applied by `clean_dataset` (src/cleaning.py). Every function returns a report and
@@ -7,6 +6,7 @@ leaves the data it receives unchanged.
 """
 import numpy as np
 import pandas as pd
+import re
 from scipy.stats import chi2_contingency
 
 
@@ -74,11 +74,10 @@ def check_recency_rule(df: pd.DataFrame, days_column: str, count_column: str, wi
     sign_flip_impossible = negative & (days.abs() < window_days) & no_recent_purchase
 
     return pd.DataFrame(
-        {
-            "rows": [int(within_window.sum()), int(negative.sum())],
-            f"{count_column} = 0 (contradiction)": [
-                int((within_window & no_recent_purchase).sum()),
-                int(sign_flip_impossible.sum()),
+        {"rows": [int(within_window.sum()), int(negative.sum())],
+        f"{count_column} = 0 (contradiction)": [
+            int((within_window & no_recent_purchase).sum()),
+            int(sign_flip_impossible.sum()),
             ],
         },
         index=[
@@ -86,6 +85,28 @@ def check_recency_rule(df: pd.DataFrame, days_column: str, count_column: str, wi
             f"negative rows, |{days_column}| < {window_days}",
         ],
     )
+
+
+def check_derived_values(df: pd.DataFrame, rules: dict, tolerance: float = 0.01) -> pd.DataFrame:
+    """
+    For each rule of `apply_derived_values`: on the rows where the column is known, how often the
+    formula gives the same value, and how many missing values the rule could fill.
+    """
+    results = {}
+    for name, rule in rules.items():
+        col, expressions = rule["column"], rule["formula"] + " " + rule.get("where", "")
+        columns = [c for c in df.columns if re.search(rf"\b{re.escape(c)}\b", expressions)] + [col]
+        data = df[columns].astype({c: float for c in df[columns].select_dtypes("number").columns})
+
+        value = data.eval(rule["formula"], engine="python")
+        applies = data.eval(rule["where"], engine="python").fillna(False).astype(bool) if rule.get("where") else True
+        observed = applies & data[col].notna() & value.notna()
+        results[name] = {
+            "rows where both are known": int(observed.sum()),
+            "formula matches": int(((data[col] - value).abs() <= tolerance)[observed].sum()),
+            "missing values it can fill": int((applies & data[col].isna() & value.notna()).sum()),
+        }
+    return pd.DataFrame(results).T
 
 
 def find_empty_rows(df: pd.DataFrame, ignore_columns: list[str], ignore_prefix: str) -> pd.Series:

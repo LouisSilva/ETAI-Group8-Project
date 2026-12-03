@@ -145,6 +145,38 @@ cleaning:
     id_column: "ID"
     ignore_columns: ["ID", "customer_id", "repeat_purchase_90d", "spend_next_90d"]
     ignore_prefix: "client_"
+  
+  # Missing values computed exactly from other columns of the same row, where the column is missing
+  # and `where` holds. Rules run in order: a value filled by one rule can be used by the next.
+  derived_values:
+    mean value from total and count:
+      column: "prior_mean_purchase_value"
+      formula: "prior_total_spend / prior_purchase_count"
+      where: "prior_purchase_count >= 1"
+    days since previous with one prior purchase:
+      column: "days_since_previous_purchase"
+      formula: "customer_tenure_days"
+      where: "prior_purchase_count == 1"
+    days since previous from the mean gap:
+      column: "days_since_previous_purchase"
+      formula: "customer_tenure_days - prior_mean_gap_days * (prior_purchase_count - 1)"
+      where: "prior_purchase_count >= 2"
+    mean gap from days since previous:
+      column: "prior_mean_gap_days"
+      formula: "(customer_tenure_days - days_since_previous_purchase) / (prior_purchase_count - 1)"
+      where: "prior_purchase_count >= 2"
+    max with one prior purchase:
+      column: "prior_max_purchase_value"
+      formula: "prior_total_spend"
+      where: "prior_purchase_count == 1"
+    spend 365d with no purchase between 180 and 365 days:
+      column: "spend_365d"
+      formula: "spend_180d"
+      where: "purchase_count_365d == purchase_count_180d"
+    spend 365d with every prior purchase within 365 days:
+      column: "spend_365d"
+      formula: "prior_total_spend"
+      where: "purchase_count_365d == prior_purchase_count"
 
 
 # Preprocessing is the stuff we do to the dataset for the models, but not for EDA

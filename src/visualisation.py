@@ -66,3 +66,10 @@ def bar_chart(values: pd.Series, title: str, x_label: str) -> go.Figure:
                            text=values.round(1), textposition="outside"))
     fig.update_layout(title=title, xaxis_title=x_label, height=max(300, 25 * len(values)))
     return fig
+
+
+def line_chart(values: pd.Series, title: str, x_label: str, y_label: str) -> go.Figure:
+    """Line of `values` against its index."""
+    fig = go.Figure(go.Scatter(x=values.index, y=values.values, mode="lines"))
+    fig.update_layout(title=title, xaxis_title=x_label, yaxis_title=y_label, height=350)
+    return fig
