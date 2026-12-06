@@ -1,6 +1,6 @@
 import math
 from typing import Any
-
+import numpy as np
 import pandas as pd
 
 from sklearn.compose import ColumnTransformer
@@ -128,6 +128,19 @@ _CATEGORICAL_IMPUTERS: dict[str, Any] = {
         add_indicator=cfg.get("add_indicator", False)
     ),
 }
+
+
+def add_engineered_features(df: pd.DataFrame, features: dict) -> pd.DataFrame:
+    """
+    Returns a copy of `df` with one new column per entry of `features` ({name: formula}), each a pandas
+    `eval` expression on the numeric columns of the same row (EDA 2.5). Divisions by zero give NaN,
+    imputed later like any missing value. Row by row, so there is no leakage.
+    """
+    numeric = df.select_dtypes("number").astype(float)
+    out = df.copy()
+    for name, formula in features.items():
+        out[name] = numeric.eval(formula, engine="python").replace([np.inf, -np.inf], np.nan)
+    return out
 
 
 def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:

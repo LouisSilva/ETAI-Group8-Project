@@ -73,3 +73,10 @@ def line_chart(values: pd.Series, title: str, x_label: str, y_label: str) -> go.
     fig = go.Figure(go.Scatter(x=values.index, y=values.values, mode="lines"))
     fig.update_layout(title=title, xaxis_title=x_label, yaxis_title=y_label, height=350)
     return fig
+
+
+def heatmap(matrix: pd.DataFrame, title: str) -> go.Figure:
+    """Heatmap of a square matrix (e.g. correlations), with values from -1 to 1."""
+    fig = px.imshow(matrix, color_continuous_scale="RdBu_r", zmin=-1, zmax=1, title=title, aspect="auto")
+    fig.update_layout(height=800)
+    return fig

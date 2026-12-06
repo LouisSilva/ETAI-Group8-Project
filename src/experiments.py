@@ -35,6 +35,8 @@ def run_classification_experiment(
     preprocessing_config = config["preprocessing"]
     cv_config = config["cv"]
     selection_config = config["feature_selection"]
+    anomaly_config = config.get("anomaly", {})
+    outlier_config = config.get("outlier_removal", {})
     tuning_config = config.get("tuning", {})
 
     selection_metric = cv_config["selection_metric"]
@@ -57,9 +59,11 @@ def run_classification_experiment(
 
     with tempfile.TemporaryDirectory(prefix="pipeline_cache_") as cache_dir:
         pipeline = build_pipeline(
-            preprocessing_config, 
-            config["models"], 
-            config["feature_selection"], 
+            preprocessing_config,
+            config["models"],
+            selection_config,
+            anomaly_config=anomaly_config,
+            outlier_config=outlier_config,
             memory=cache_dir
         )
         pipeline.verbose = config["debug"].get("pipeline_verbose_enabled", False)
@@ -102,6 +106,13 @@ def run_classification_experiment(
             if selection_config.get("enabled", False):
                 search_space.update(selection_config.get("search_spaces", {}))
 
+            # With outlier removal, the model is wrapped: model__max_depth -> model__estimator__max_depth
+            if outlier_config.get("enabled", False):
+                search_space = {
+                    (name.replace("model__", "model__estimator__", 1) if name.startswith("model__") else name): spec
+                    for name, spec in search_space.items()
+                }
+
             nested_scores, probabilities = nested_cross_validate(
                 pipeline,
                 X_dev,
@@ -140,6 +151,8 @@ def run_classification_experiment(
 
         if selection_config.get("enabled", False):
             feature_names = pipeline.named_steps["prep"].get_feature_names_out()
+            if "anomaly" in pipeline.named_steps:   # the anomaly step appends one column (anomaly_score)
+                feature_names = pipeline.named_steps["anomaly"].get_feature_names_out(feature_names)
             selector = pipeline.named_steps["select"]
             selected_features = selector.get_feature_names_out(feature_names).tolist()
             total_features = len(feature_names)

@@ -4,9 +4,9 @@ import argparse
 import joblib
 
 from src.config import load_yaml_config
-from src.data import load_data
-from src.cleaning import clean_dataset
-from src.preprocessing import split_features_target, development_test_split
+from src.data import load_data, join_clients
+from src.cleaning import clean_dataset, apply_row_removals
+from src.preprocessing import split_features_target, development_test_split, add_engineered_features
 from src.experiments import run_classification_experiment
 from src.reports import Scoreboard, save_report
 from src.predict import predict_csv
@@ -18,7 +18,17 @@ def train_classification(is_save_model_enabled: bool, model_path: Path | None) -
 
     # Load and clean the dataset
     df_raw = load_data(config["data"]["csv_paths"]["train"])
-    df_cleaned = clean_dataset(df_raw, config["cleaning"]["train"])
+
+    # Add the customer columns of clientes.csv to every purchase
+    clients = load_data(config["data"]["csv_paths"]["clients"])
+    df_raw = join_clients(df_raw, clients, **config["data"]["join_clients"])
+    df_cleaned = clean_dataset(df_raw, config["cleaning"])
+
+    # Training data only: remove the empty and duplicate rows (EDA 1.8)
+    apply_row_removals(df_cleaned, config["cleaning"]["row_removals"])
+
+    # Ratio features computed row by row (EDA 2.5)
+    df_cleaned = add_engineered_features(df_cleaned, config["preprocessing"].get("engineered_features", {}))
 
     # Split the dataframe into features (X), and the targets (y_clf = the classification target, and y_reg = the regression target)
     preprocessing_config = config["preprocessing"]
@@ -211,6 +221,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-
-

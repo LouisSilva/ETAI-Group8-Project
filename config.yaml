@@ -179,6 +179,7 @@ cleaning:
       where: "purchase_count_365d == prior_purchase_count"
 
 
+
 # Preprocessing is the stuff we do to the dataset for the models, but not for EDA
 preprocessing:
   classification_target: "repeat_purchase_90d"
@@ -189,33 +190,39 @@ preprocessing:
   
   # Identifiers removed before modelling (EDA 2.2). Every other column is kept for feature
   # selection, which judges its usefulness within each fold.
-  drop_columns: ["ID", "customer_id", "client_company_name", "client_address"]
+  # Louis's best run (Kaggle 0.80841): identifiers, noise and raw invoice amounts removed, and no customer
+  # columns (his run had no join). The engineered ratios built from the invoice amounts are kept.
+  drop_columns: ["ID", "customer_id", "random_noise", "gross_total", "net_total", "total_tax", "cost",
+    "total_shipping", "total_global_discount", "total_line_item_discount", "invoice_count_current_purchase",
+    "details_count", "client_country_or_region", "client_commercial_region", "client_island",
+    "client_municipality", "client_city", "client_postal_area", "client_postal_code", "client_street",
+    "client_address", "client_company_name", "client_customer_since_year"]
 
   encoder: "target"
   scaler: "robust"
 
   numeric_imputation:
-    selected_imputer: "simple_imputer"   # options compared in Objective 2: simple_imputer, knn, iterative, random_forest (EDA 2.3)
+    selected_imputer: "iterative"   # as in Louis's best run; options: simple_imputer, knn, iterative, random_forest
 
     simple_imputer:
       # Options: "mean", "median", "most_frequent" or "constant" (fill_value, 0 by default)
       strategy: "median"   # robust to the skewed amounts
-      add_indicator: false   # no lost value is informative (EDA 2.3)
+      add_indicator: true
 
     knn:
       n_neighbors: 5
-      add_indicator: false
+      add_indicator: true
 
     iterative:
       max_iter: 100
-      add_indicator: false
+      add_indicator: true
 
     random_forest:
       n_estimators: 10
       min_samples_leaf: 5
       max_iter: 2
       # n_nearest_features: 10
-      add_indicator: false
+      add_indicator: true
       n_jobs: 1
 
   categorical_imputation:
@@ -224,13 +231,23 @@ preprocessing:
     simple_imputer:
       # Options for categories: "most_frequent" (the most common category of the column) or
       # "constant" (a category of its own, "missing_value").
-      strategy: "constant"   # a missing location is informative, so it stays distinguishable (EDA 2.3)
-      add_indicator: false
+      strategy: "most_frequent"   # as in Louis's best run
+      add_indicator: true
+
+  # Features computed from other columns of the same row (EDA 2.5); empty = none added
+  engineered_features:
+    purchase_frequency: "prior_purchase_count / (customer_tenure_days + 1) * 365"   # past purchases per year
+    count_trend_90d: "purchase_count_90d / (purchase_count_365d + 1)"           # recent activity vs the year
+    spend_trend_90d: "spend_90d / (spend_365d + 1)"
+    discount_rate: "(total_line_item_discount + total_global_discount) / gross_total"
+    margin_rate: "(net_total - cost) / net_total"
+
 
 
 split:
   test_size: 0.1
   horizon_length_days: 90
+
 
 
 models:
@@ -279,6 +296,7 @@ models:
     # tree_method: "hist"
 
 
+
 cv:
   validation_length_days: 180
   horizon_length_days: 90
@@ -290,11 +308,13 @@ cv:
   n_jobs: 3 # Around `inner_splits` or `inner_splits + 1` works best because during each optuna trial, only `inner_splits` folds can run concurrently
 
 
+
 anomaly:
-  enabled: true
+  enabled: false   # off in Louis's best run
   method: "lof"
   n_neighbours: 20
   random_state: 42
+
 
 
 feature_selection:
@@ -307,9 +327,10 @@ feature_selection:
     # select__lasso_C: {type: float, low: 0.001, high: 10.0, log: true}
 
 
+
 tuning:
   enabled: true
-  n_trials: 100
+  n_trials: 150
   random_state: 42
   
   # Keys are Pipeline parameter names. Types: int / float (low, high, log) or categorical (choices).
@@ -368,6 +389,7 @@ tuning:
       model__sampling_method: {type: categorical, choices: ["uniform", "gradient_based"]}
       model__max_delta_step: {type: int, low: 0, high: 5}
       model__scale_pos_weight: {type: float, low: 0.5, high: 2.0}
+
 
 
 output:
