@@ -392,6 +392,62 @@ tuning:
 
 
 
+# Uses the same preprocessing, cv windows, tuning n_trials and outlier_removal as the classification;
+# feature selection is off (VoteSelector votes with classifiers).
+regression:
+  metrics: ["neg_mean_absolute_error", "neg_root_mean_squared_error", "r2"]   # neg_* = negated errors, closer to 0 is better
+  selection_metric: "neg_mean_absolute_error"
+  tuning_enabled: false
+
+  models:
+    # options: dummy_regressor, ridge, random_forest_regressor, hist_gradient_boosting_regressor, xgboost_regressor
+    selected_model: "hist_gradient_boosting_regressor"
+    log_target: true   # fit on log(1 + spend), predictions back in euros (EDA 2.1)
+
+    dummy_regressor:
+      strategy: "median"
+    ridge:
+      alpha: 1.0
+    random_forest_regressor:
+      n_estimators: 300
+      min_samples_leaf: 5
+      random_state: 42
+      n_jobs: -1
+    hist_gradient_boosting_regressor:
+      random_state: 42
+    xgboost_regressor:
+      n_estimators: 300
+      learning_rate: 0.05
+      max_depth: 4
+      random_state: 42
+      n_jobs: -1
+
+
+  search_spaces:
+    ridge:
+      model__alpha: {type: float, low: 0.001, high: 100.0, log: true}
+    random_forest_regressor:
+      model__max_depth: {type: int, low: 2, high: 30}
+      model__min_samples_leaf: {type: int, low: 1, high: 100, log: true}
+      model__max_features: {type: categorical, choices: ["sqrt", 0.5, 1.0]}
+    hist_gradient_boosting_regressor:
+      model__max_iter: {type: int, low: 50, high: 500, log: true}
+      model__learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+      model__max_leaf_nodes: {type: int, low: 4, high: 63, log: true}
+      model__min_samples_leaf: {type: int, low: 5, high: 200, log: true}
+      model__l2_regularization: {type: float, low: 0.000001, high: 10.0, log: true}
+    xgboost_regressor:
+      model__n_estimators: {type: int, low: 50, high: 600, log: true}
+      model__learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+      model__max_depth: {type: int, low: 1, high: 8}
+      model__min_child_weight: {type: float, low: 1.0, high: 50.0, log: true}
+      model__subsample: {type: float, low: 0.5, high: 1.0}
+      model__colsample_bytree: {type: float, low: 0.5, high: 1.0}
+      model__reg_lambda: {type: float, low: 0.01, high: 10.0, log: true}
+
+  
+
 output:
   model_path: "./models/classification.joblib"
+  regression_model_path: "./models/regression.joblib"
   results_dir: "./results"

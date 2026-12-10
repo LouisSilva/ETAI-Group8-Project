@@ -178,3 +178,102 @@ def run_classification_experiment(
 
     print(f"Experiment complete. Runtime: {(perf_counter() - t0):.2f} seconds")
     return ExperimentResult(selected_pipeline=selected_pipeline, report=report)
+
+
+
+def run_regression_experiment(
+    X_dev: pd.DataFrame,
+    y_reg_dev: pd.Series,
+    config: dict,
+    run_id: str,
+) -> ExperimentResult:
+    """
+    Regression counterpart of `run_classification_experiment`, for `spend_next_90d`: same
+    chronological CV and tuning, on the development purchases with a known spend only. Settings
+    come from the `regression` section of config.yaml. Feature selection is off (VoteSelector
+    votes with classifiers). Returns an unfitted pipeline.
+    """
+    print("Starting regression experiment...")
+    t0 = perf_counter()
+
+    preprocessing_config = config["preprocessing"]
+    regression_config = config["regression"]
+    cv_config = config["cv"]
+    tuning_config = config.get("tuning", {})
+    outlier_config = config.get("outlier_removal", {})
+
+    model_config = regression_config["models"]
+    selection_metric = regression_config["selection_metric"]
+    scorers = build_scorers(regression_config["metrics"])
+    n_jobs = cv_config.get("n_jobs", 1)
+
+    def calendar_cv(n_splits):
+        return CalendarHorizonSplit(
+            date_column="purchase_date",
+            horizon_length_days=cv_config["horizon_length_days"],
+            validation_length_days=cv_config["validation_length_days"],
+            n_splits=n_splits,
+        )
+    outer_cv, inner_cv = calendar_cv(cv_config["outer_splits"]), calendar_cv(cv_config["inner_splits"])
+
+    with tempfile.TemporaryDirectory(prefix="pipeline_cache_") as cache_dir:
+        pipeline = build_pipeline(
+            preprocessing_config,
+            model_config,
+            selection_config=None,
+            anomaly_config=config.get("anomaly", {}),
+            outlier_config=outlier_config,
+            memory=cache_dir,
+        )
+
+        # Floor: a model predicting the training mean (or median) spend
+        floor_pipeline = build_pipeline(preprocessing_config, {"selected_model": "dummy_regressor"})
+        floor_scores, _ = cross_validate_pipeline(
+            floor_pipeline, X_dev, y_reg_dev, outer_cv,
+            {selection_metric: scorers[selection_metric]}, selection_metric, n_jobs,
+        )
+
+        untuned_scores, _ = cross_validate_pipeline(
+            pipeline, X_dev, y_reg_dev, outer_cv, scorers, selection_metric, n_jobs,
+        )
+
+        study = None
+        nested_scores = None
+        if regression_config.get("tuning_enabled", False):
+            search_space = dict(regression_config.get("search_spaces", {}).get(model_config["selected_model"], {}))
+            if not search_space:
+                raise ValueError(f"Regression tuning is enabled, but '{model_config['selected_model']}' has no search space in config.yaml.")
+
+            # The model may be wrapped: log target -> model__regressor__x, outlier removal -> model__estimator__x
+            prefix = "model__"
+            if outlier_config.get("enabled", False):
+                prefix += "estimator__"
+            if model_config.get("log_target", False):
+                prefix += "regressor__"
+            search_space = {
+                (name.replace("model__", prefix, 1) if name.startswith("model__") else name): spec
+                for name, spec in search_space.items()
+            }
+
+            nested_scores, _ = nested_cross_validate(
+                pipeline, X_dev, y_reg_dev, outer_cv, inner_cv, scorers, selection_metric,
+                search_space, tuning_config["n_trials"], tuning_config["random_state"], n_jobs=n_jobs,
+            )
+            pipeline, study = tune_pipeline(
+                pipeline, X_dev, y_reg_dev, inner_cv, scorers[selection_metric],
+                search_space, tuning_config["n_trials"], tuning_config["random_state"], n_jobs=n_jobs,
+            )
+
+        report = RegressionReport(
+            run_id=run_id,
+            config=config,
+            baseline_score=floor_scores["validation"].mean(),
+            untuned_scores=untuned_scores,
+            development_rows=len(X_dev),
+            nested_scores=nested_scores,
+            study=study,
+        )
+        selected_pipeline = clone(pipeline).set_params(memory=None)
+
+    print(f"Experiment complete. Runtime: {(perf_counter() - t0):.2f} seconds")
+    return ExperimentResult(selected_pipeline=selected_pipeline, report=report)

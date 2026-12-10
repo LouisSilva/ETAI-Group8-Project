@@ -1,3 +1,4 @@
+import numpy as np
 from sklearn.pipeline import Pipeline
 from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import AdaBoostClassifier, BaggingClassifier, GradientBoostingClassifier, HistGradientBoostingClassifier, RandomForestClassifier
@@ -6,6 +7,11 @@ from sklearn.naive_bayes import GaussianNB
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.random_projection import SparseRandomProjection
 from xgboost import XGBClassifier
+from sklearn.compose import TransformedTargetRegressor
+from sklearn.dummy import DummyClassifier, DummyRegressor
+from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
+from sklearn.linear_model import LogisticRegression, Ridge
+from xgboost import XGBClassifier, XGBRegressor
 
 from src.preprocessing import build_preprocessor
 from src.sklearn_extensions import AnomalyScore, TrainingOutlierRemoval, VoteSelector
@@ -53,6 +59,13 @@ _MODELS = {
     "hist_gradient_boosting": HistGradientBoostingClassifier,
     "naive_bayes": GaussianNB,
     "xgboost": XGBClassifier,
+    
+    # Regressors (task: regression, `spend_next_90d`)
+    "dummy_regressor": DummyRegressor,   # always predicts the mean (or the median)
+    "ridge": Ridge,
+    "random_forest_regressor": RandomForestRegressor,
+    "hist_gradient_boosting_regressor": HistGradientBoostingRegressor,
+    "xgboost_regressor": XGBRegressor,
 }
 
 
@@ -60,7 +73,13 @@ def build_model(model_config: dict):
     selected_model = model_config["selected_model"]
 
     params = model_config.get(selected_model, {})
-    return _MODELS[selected_model](**params)
+    model = _MODELS[selected_model](**params)
+
+    # Regression only: fit on log(1 + y) and transform predictions back to euros (EDA 2.1).
+    # The model's hyperparameters are then tuned as model__regressor__<param>.
+    if model_config.get("log_target", False):
+        model = TransformedTargetRegressor(regressor=model, func=np.log1p, inverse_func=np.expm1)
+    return model
 
 
 def build_pipeline(

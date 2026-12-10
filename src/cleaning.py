@@ -104,7 +104,9 @@ def apply_domain_rules(df: pd.DataFrame, rules: dict) -> pd.DataFrame:
         violations = numeric.notna() & ~(lower_ok & upper_ok)
         
         report_rows.append({"column": col, "rule": bounds, "violations": int(violations.sum())})
-        df.loc[violations, col] = np.nan
+        # assigning NaN, even to no row, turns an integer column (e.g. ID) into floats
+        if violations.any():
+            df.loc[violations, col] = np.nan
         
     return pd.DataFrame(report_rows)
 
