@@ -4,10 +4,10 @@ import argparse
 import joblib
 
 from src.config import load_yaml_config
-from src.data import load_data
-from src.cleaning import clean_dataset
-from src.preprocessing import split_features_target, development_test_split
-from src.experiments import run_classification_experiment
+from src.data import load_data, join_clients
+from src.cleaning import clean_dataset, apply_row_removals
+from src.preprocessing import split_features_target, development_test_split, add_engineered_features
+from src.experiments import run_classification_experiment, run_regression_experiment
 from src.reports import Scoreboard, save_report
 from src.predict import predict_csv
 
@@ -18,7 +18,17 @@ def train_classification(is_save_model_enabled: bool, model_path: Path | None) -
 
     # Load and clean the dataset
     df_raw = load_data(config["data"]["csv_paths"]["train"])
-    df_cleaned = clean_dataset(df_raw, config["cleaning"]["train"])
+
+    # Add the customer columns of clientes.csv to every purchase
+    clients = load_data(config["data"]["csv_paths"]["clients"])
+    df_raw = join_clients(df_raw, clients, **config["data"]["join_clients"])
+    df_cleaned = clean_dataset(df_raw, config["cleaning"])
+
+    # Training data only: remove the empty and duplicate rows (EDA 1.8)
+    apply_row_removals(df_cleaned, config["cleaning"]["row_removals"])
+
+    # Ratio features computed row by row (EDA 2.5)
+    df_cleaned = add_engineered_features(df_cleaned, config["preprocessing"].get("engineered_features", {}))
 
     # Split the dataframe into features (X), and the targets (y_clf = the classification target, and y_reg = the regression target)
     preprocessing_config = config["preprocessing"]
@@ -72,7 +82,66 @@ def train_classification(is_save_model_enabled: bool, model_path: Path | None) -
 
 
 def train_regression(is_save_model_enabled: bool, model_path: Path | None) -> None:
-    pass
+    """
+    Same steps as `train_classification`, for `spend_next_90d`: the regression is trained only on
+    the purchases with a known spend (repeat purchases; EDA 2.1), with the settings of the
+    `regression` section of config.yaml.
+    """
+    config = load_yaml_config()
+    run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    # Load, join the customer columns, clean, remove empty rows, add engineered features
+    df_raw = load_data(config["data"]["csv_paths"]["train"])
+    clients = load_data(config["data"]["csv_paths"]["clients"])
+    df_raw = join_clients(df_raw, clients, **config["data"]["join_clients"])
+    df_cleaned = clean_dataset(df_raw, config["cleaning"])
+    apply_row_removals(df_cleaned, config["cleaning"]["row_removals"])
+    df_cleaned = add_engineered_features(df_cleaned, config["preprocessing"].get("engineered_features", {}))
+
+    X, y_clf, y_reg = split_features_target(df_cleaned, config["preprocessing"])
+
+    # Same chronological development/test split as the classification
+    X_dev, X_test, y_clf_dev, y_clf_test, y_reg_dev, y_reg_test = development_test_split(X, y_clf, y_reg, config["split"])
+
+    # Regression rows: development purchases with a known spend
+    known_spend = y_reg_dev.notna()
+    X_dev, y_reg_dev = X_dev.loc[known_spend], y_reg_dev.loc[known_spend].astype(float)
+
+    preprocessing_config = {
+        **config["preprocessing"],
+        "numeric_features": X_dev.select_dtypes(include="number").columns.tolist(),
+        "categorical_features": X_dev.select_dtypes(include=["object", "category", "string"]).columns.tolist(),
+        "target_type": "continuous",   # the target encoder learns mean spends, not repeat rates
+    }
+    config = {**config, "preprocessing": preprocessing_config}
+
+    # ----- Regression experiment ----- #
+    experiment = run_regression_experiment(X_dev, y_reg_dev, config, run_id)
+
+    # ----- Save report and scoreboard ----- #
+    report = experiment.report
+    new_scoreboard_row = report.to_scoreboard_row()
+
+    results_dir = Path(config.get("output", {}).get("results_dir", "results"))
+    scoreboard = Scoreboard(task="regression", path=results_dir / "runs.csv")
+    scoreboard.save_score(new_scoreboard_row)
+    report_path = save_report(path=results_dir / f"run_{run_id}.txt", report=report, scoreboard=scoreboard)
+
+    print(f"CV: {new_scoreboard_row['mean']:.3f} ± {new_scoreboard_row['std']:.3f}")
+    print(f"Report saved to {report_path}")
+
+    if not is_save_model_enabled: return
+
+    # ----- Fit the final regressor on every labelled purchase with a known spend ----- #
+    model_path = Path(model_path or config["output"].get("regression_model_path", "./models/regression.joblib"))
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+
+    final_regressor = experiment.selected_pipeline
+    known = y_reg.notna()
+    final_regressor.fit(X.loc[known], y_reg.loc[known].astype(float))
+
+    joblib.dump(final_regressor, model_path)
+    print(f"Model saved to {model_path}")
 
 
 def main() -> None:
@@ -211,6 +280,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-
-

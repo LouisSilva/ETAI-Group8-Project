@@ -5,8 +5,9 @@ import pandas as pd
 import numpy as np
 
 from .config import load_yaml_config
+from .data import load_data, join_clients
 from .cleaning import clean_dataset
-from .preprocessing import split_features_target
+from .preprocessing import split_features_target, add_engineered_features
 
 def predict(
     input_df: pd.DataFrame,
@@ -24,7 +25,11 @@ def predict(
     if output_regression and regressor is None:
         raise ValueError("A regressor is required for regression predictions.")
 
-    cleaned_df = clean_dataset(input_df, config["cleaning"]["train"])
+    # Same steps as in training: add the customer columns, then clean
+    clients = load_data(config["data"]["csv_paths"]["clients"])
+    input_df = join_clients(input_df, clients, **config["data"]["join_clients"])
+    cleaned_df = clean_dataset(input_df, config["cleaning"])   # no row removal: every row needs a prediction
+    cleaned_df = add_engineered_features(cleaned_df, config["preprocessing"].get("engineered_features", {}))
 
     X, _, _ = split_features_target(cleaned_df, config["preprocessing"])
     X_clf = X[classifier.feature_names_in_]

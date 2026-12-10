@@ -4,6 +4,7 @@ import pandas as pd
 
 from sklearn.metrics import classification_report, confusion_matrix, fbeta_score, get_scorer, make_scorer
 from sklearn.model_selection import cross_validate
+from sklearn.base import is_classifier
 
 
 def build_scorers(metrics: list) -> dict:
@@ -18,6 +19,15 @@ def build_scorers(metrics: list) -> dict:
         else:
             scorers[name] = get_scorer(name)
     return scorers
+
+
+
+def out_of_fold_values(model, X) -> NDArray[np.float64]:
+    """Probability of the positive class for a classifier, prediction for a regressor."""
+    if is_classifier(model):
+        return model.predict_proba(X)[:, 1]
+    return np.asarray(model.predict(X), dtype=float)
+
 
 
 def cross_validate_pipeline(pipeline, X, y, cv, scorers: dict, selection_metric: str, n_jobs: int = 1) -> tuple[pd.DataFrame, NDArray[np.float64]]:
@@ -53,9 +63,10 @@ def cross_validate_pipeline(pipeline, X, y, cv, scorers: dict, selection_metric:
 
     oof_proba = np.full(len(X), np.nan)
     for model, val_idx in zip(scores["estimator"], scores["indices"]["test"]):
-        oof_proba[val_idx] = model.predict_proba(X.iloc[val_idx])[:, 1]
+        oof_proba[val_idx] = out_of_fold_values(model, X.iloc[val_idx])
         
     return fold_scores, oof_proba
+
 
 
 def cv_report(fold_scores: pd.DataFrame, metrics: list, selection_metric: str) -> str:
@@ -69,6 +80,7 @@ def cv_report(fold_scores: pd.DataFrame, metrics: list, selection_metric: str) -
         f"\n{selection_metric}: train-validation gap mean = {fold_scores['gap'].mean():+.3f}",
     ]
     return "\n".join(lines)
+
 
 
 def oof_classification_report(y_true, oof_proba, threshold: float = 0.5) -> str:

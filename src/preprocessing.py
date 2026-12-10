@@ -1,6 +1,6 @@
 import math
 from typing import Any
-
+import numpy as np
 import pandas as pd
 
 from sklearn.compose import ColumnTransformer
@@ -8,7 +8,7 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.experimental import enable_iterative_imputer
 from sklearn.impute import SimpleImputer, IterativeImputer, KNNImputer
 from sklearn.pipeline import Pipeline
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, TargetEncoder, StandardScaler, MinMaxScaler, RobustScaler
 from category_encoders import CountEncoder
 
@@ -86,7 +86,11 @@ _ENCODERS: dict[str, Any] = {
     "onehot": lambda seed: OneHotEncoder(handle_unknown="ignore", sparse_output=False),
     "ordinal": lambda seed: OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1),
     "count": lambda seed: CountEncoder(handle_unknown=0, handle_missing=0),
-    "target": lambda seed: TargetEncoder(target_type="binary", cv=StratifiedKFold(5, shuffle=True, random_state=seed)),
+    # Cross-fitting folds: stratified for a binary target, plain for a continuous one (regression)
+    "target": lambda seed, target_type="binary": TargetEncoder(
+        target_type=target_type,
+        cv=(StratifiedKFold if target_type == "binary" else KFold)(5, shuffle=True, random_state=seed),
+    ),
 }
 
 # Numeric imputers. "iterative" is MICE with one completed dataset; "random_forest" is the
@@ -130,6 +134,19 @@ _CATEGORICAL_IMPUTERS: dict[str, Any] = {
 }
 
 
+def add_engineered_features(df: pd.DataFrame, features: dict) -> pd.DataFrame:
+    """
+    Returns a copy of `df` with one new column per entry of `features` ({name: formula}), each a pandas
+    `eval` expression on the numeric columns of the same row (EDA 2.5). Divisions by zero give NaN,
+    imputed later like any missing value. Row by row, so there is no leakage.
+    """
+    numeric = df.select_dtypes("number").astype(float)
+    out = df.copy()
+    for name, formula in features.items():
+        out[name] = numeric.eval(formula, engine="python").replace([np.inf, -np.inf], np.nan)
+    return out
+
+
 def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
     """
     Builds the unfitted ColumnTransformer described by `preprocessing_config`: scaling and 
@@ -141,7 +158,11 @@ def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
 
     scaler_factory = _SCALERS[preprocessing_config["scaler"]]
     scaler = scaler_factory() if callable(scaler_factory) else scaler_factory
-    encoder = _ENCODERS[preprocessing_config["encoder"]](random_state)
+    encoder_name = preprocessing_config["encoder"]
+    if encoder_name == "target":   # "binary" for classification, "continuous" for regression
+        encoder = _ENCODERS["target"](random_state, preprocessing_config.get("target_type", "binary"))
+    else:
+        encoder = _ENCODERS[encoder_name](random_state)
 
     selected_numeric_imputer = preprocessing_config["numeric_imputation"].get("selected_imputer", "simple_imputer")
     if selected_numeric_imputer not in _NUMERIC_IMPUTERS:
