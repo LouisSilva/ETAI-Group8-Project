@@ -30,6 +30,10 @@ class ClassificationReport:
 
     # ----- Config property getters for ease of use (might remove later) ----- #
     @property
+    def task_cfg(self) -> dict:
+        return self.config["tasks"]["classification"]
+
+    @property
     def prep_cfg(self) -> dict:
         return self.config["preprocessing"]
 
@@ -39,19 +43,19 @@ class ClassificationReport:
 
     @property
     def models_cfg(self) -> dict:
-        return self.config["models"]
+        return self.task_cfg["models"]
 
     @property
     def f_selection_cfg(self) -> dict:
-        return self.config["feature_selection"]
+        return self.task_cfg["feature_selection"]
 
     @property
     def anomaly_cfg(self) -> dict:
-        return self.config["anomaly"]
+        return self.task_cfg["anomaly"]
 
     @property
     def tuning_cfg(self) -> dict:
-        return self.config["tuning"]
+        return self.task_cfg["tuning"]
 
     @property
     def model_name(self) -> str:
@@ -94,7 +98,7 @@ class ClassificationReport:
                 str(self.study.best_params)
                 if self.study is not None else ""
             ),
-            "metric": self.cv_cfg["selection_metric"],
+            "metric": self.task_cfg["selection_metric"],
             "mean": scores.mean(),
             "std": scores.std(ddof=1),
             "untuned": self.untuned_scores["validation"].mean(),
@@ -126,15 +130,15 @@ class ClassificationReport:
 
         untuned_cv_report = cv_report(
             self.untuned_scores, 
-            self.cv_cfg["metrics"], 
-            self.cv_cfg["selection_metric"],
+            self.task_cfg["metrics"], 
+            self.task_cfg["selection_metric"],
         )
 
         nested_cv_report = (
             cv_report(
                 self.nested_scores,
-                self.cv_cfg["metrics"], 
-                self.cv_cfg["selection_metric"],
+                self.task_cfg["metrics"], 
+                self.task_cfg["selection_metric"],
             )
             if self.nested_scores is not None
             else "DISABLED"
@@ -144,7 +148,7 @@ class ClassificationReport:
             tuning_report(
                 self.study,
                 self.nested_scores,
-                self.cv_cfg["selection_metric"]
+                self.task_cfg["selection_metric"]
             )
             if self.study is not None
             else "DISABLED"
@@ -180,8 +184,8 @@ Cross-Validation:
     - Inner folds: {self.cv_cfg['inner_splits']}
     - Validation window: {self.cv_cfg['validation_length_days']} days
     - Prediction horizon: {self.cv_cfg['horizon_length_days']} days
-    - Metrics: {self.cv_cfg['metrics']}
-    - Selection metric: {self.cv_cfg['selection_metric']}
+    - Metrics: {self.task_cfg['metrics']}
+    - Selection metric: {self.task_cfg['selection_metric']}
 
 
 Anomaly detection: {anomaly_text}
@@ -192,7 +196,7 @@ Hyperparameter tuning: {hyperparameter_tuning_text}
 
 Untuned Chronological CV Report {untuned_cv_report}
 
-Dummy model floor achieved {self.cv_cfg['selection_metric']} = {self.baseline_score:.3f}
+Dummy model floor achieved {self.task_cfg['selection_metric']} = {self.baseline_score:.3f}
 
 {"=" * 60}
 
@@ -216,8 +220,100 @@ Out-of-Fold Classification Report: {oof_report}
 
 @dataclass
 class RegressionReport:
+    """Results of one regression run (`spend_next_90d`), with the same structure as ClassificationReport."""
     run_id: str
     config: dict
+    baseline_score: float
+    untuned_scores: pd.DataFrame
+    development_rows: int
+
+    nested_scores: pd.DataFrame | None = None
+    study: Any | None = None
+
+    @property
+    def prep_cfg(self) -> dict:
+        return self.config["preprocessing"]
+
+    @property
+    def reg_cfg(self) -> dict:
+        return self.config["tasks"]["regression"]
+
+    @property
+    def model_name(self) -> str:
+        name = self.reg_cfg["models"]["selected_model"]
+        return f"{name} (log target)" if self.reg_cfg["models"].get("log_target", False) else name
+
+    @property
+    def final_scores(self) -> pd.DataFrame:
+        return self.nested_scores if self.nested_scores is not None else self.untuned_scores
+
+    def to_scoreboard_row(self) -> dict:
+        """Structured results for runs.csv (task = regression)."""
+        scores = self.final_scores["validation"]
+        selected = self.reg_cfg["models"]["selected_model"]
+        return {
+            "run_id": self.run_id,
+            "task": "regression",
+            "data": self.config["data"]["csv_paths"]["train"],
+            "model": self.model_name,
+            "tuned": self.study is not None,
+            "encoder": self.prep_cfg["encoder"],
+            "scaler": self.prep_cfg["scaler"],
+            "numerical_imputer": self.prep_cfg["numeric_imputation"].get("selected_imputer", "simple_imputer"),
+            "categorical_imputer": self.prep_cfg["categorical_imputation"].get("selected_imputer", "simple_imputer"),
+            "anomaly": (
+                self.reg_cfg["anomaly"]["method"]
+                if self.reg_cfg["anomaly"]["enabled"]
+                else "off"
+            ),
+            "feature_selection": "off",
+            "params": str(self.reg_cfg["models"].get(selected, {})),
+            "tuned_params": str(self.study.best_params) if self.study is not None else "",
+            "metric": self.reg_cfg["selection_metric"],
+            "mean": scores.mean(),
+            "std": scores.std(ddof=1),
+            "untuned": self.untuned_scores["validation"].mean(),
+            "floor": self.baseline_score,
+            **{f"fold_{i}": score for i, score in enumerate(scores, start=1)},
+        }
+
+    def __str__(self) -> str:
+        metrics, selection_metric = self.reg_cfg["metrics"], self.reg_cfg["selection_metric"]
+        nested = cv_report(self.nested_scores, metrics, selection_metric) if self.nested_scores is not None else "DISABLED"
+        tuning = tuning_report(self.study, self.nested_scores, selection_metric) if self.study is not None else "DISABLED"
+
+        return dedent(f"""
+Run ID: {self.run_id}
+Task: Regression (spend_next_90d, purchases with a known spend only: {self.development_rows} development rows)
+
+Model: {self.model_name}
+Default hyperparameters: {self.reg_cfg["models"].get(self.reg_cfg["models"]["selected_model"], {})}
+
+Preprocessing:
+    - Encoder: {self.prep_cfg["encoder"]}
+    - Scaler: {self.prep_cfg["scaler"]}
+    - Numeric imputer: {self.prep_cfg["numeric_imputation"]["selected_imputer"]}
+    - Categorical imputer: {self.prep_cfg["categorical_imputation"]["selected_imputer"]}
+
+Metrics: {metrics} (neg_* metrics are negated errors: closer to 0 is better)
+Selection metric: {selection_metric}
+
+{"=" * 60}
+
+Untuned Chronological CV Report {cv_report(self.untuned_scores, metrics, selection_metric)}
+
+Dummy model floor achieved {selection_metric} = {self.baseline_score:.3f}
+
+{"=" * 60}
+
+Nested Chronological CV Report {nested}
+
+{"=" * 60}
+
+Hyperparameter Tuning Report: {tuning}
+
+{"=" * 60}
+""").strip()
 
 
 class Scoreboard:
@@ -292,98 +388,3 @@ def save_report(
     path.write_text("\n\n".join(sections), encoding="utf-8")
 
     return path
-
-
-
-@dataclass
-class RegressionReport:
-    """Results of one regression run (`spend_next_90d`), with the same structure as ClassificationReport."""
-    run_id: str
-    config: dict
-    baseline_score: float
-    untuned_scores: pd.DataFrame
-    development_rows: int
-
-    nested_scores: pd.DataFrame | None = None
-    study: Any | None = None
-
-    @property
-    def prep_cfg(self) -> dict:
-        return self.config["preprocessing"]
-
-    @property
-    def reg_cfg(self) -> dict:
-        return self.config["regression"]
-
-    @property
-    def model_name(self) -> str:
-        name = self.reg_cfg["models"]["selected_model"]
-        return f"{name} (log target)" if self.reg_cfg["models"].get("log_target", False) else name
-
-    @property
-    def final_scores(self) -> pd.DataFrame:
-        return self.nested_scores if self.nested_scores is not None else self.untuned_scores
-
-    def to_scoreboard_row(self) -> dict:
-        """Structured results for runs.csv (task = regression)."""
-        scores = self.final_scores["validation"]
-        selected = self.reg_cfg["models"]["selected_model"]
-        return {
-            "run_id": self.run_id,
-            "task": "regression",
-            "data": self.config["data"]["csv_paths"]["train"],
-            "model": self.model_name,
-            "tuned": self.study is not None,
-            "encoder": self.prep_cfg["encoder"],
-            "scaler": self.prep_cfg["scaler"],
-            "numerical_imputer": self.prep_cfg["numeric_imputation"].get("selected_imputer", "simple_imputer"),
-            "categorical_imputer": self.prep_cfg["categorical_imputation"].get("selected_imputer", "simple_imputer"),
-            "anomaly": "off",
-            "feature_selection": "off",
-            "params": str(self.reg_cfg["models"].get(selected, {})),
-            "tuned_params": str(self.study.best_params) if self.study is not None else "",
-            "metric": self.reg_cfg["selection_metric"],
-            "mean": scores.mean(),
-            "std": scores.std(ddof=1),
-            "untuned": self.untuned_scores["validation"].mean(),
-            "floor": self.baseline_score,
-            **{f"fold_{i}": score for i, score in enumerate(scores, start=1)},
-        }
-
-    def __str__(self) -> str:
-        metrics, selection_metric = self.reg_cfg["metrics"], self.reg_cfg["selection_metric"]
-        nested = cv_report(self.nested_scores, metrics, selection_metric) if self.nested_scores is not None else "DISABLED"
-        tuning = tuning_report(self.study, self.nested_scores, selection_metric) if self.study is not None else "DISABLED"
-
-        return dedent(f"""
-Run ID: {self.run_id}
-Task: Regression (spend_next_90d, purchases with a known spend only: {self.development_rows} development rows)
-
-Model: {self.model_name}
-Default hyperparameters: {self.reg_cfg["models"].get(self.reg_cfg["models"]["selected_model"], {})}
-
-Preprocessing:
-    - Encoder: {self.prep_cfg["encoder"]}
-    - Scaler: {self.prep_cfg["scaler"]}
-    - Numeric imputer: {self.prep_cfg["numeric_imputation"]["selected_imputer"]}
-    - Categorical imputer: {self.prep_cfg["categorical_imputation"]["selected_imputer"]}
-
-Metrics: {metrics} (neg_* metrics are negated errors: closer to 0 is better)
-Selection metric: {selection_metric}
-
-{"=" * 60}
-
-Untuned Chronological CV Report {cv_report(self.untuned_scores, metrics, selection_metric)}
-
-Dummy model floor achieved {selection_metric} = {self.baseline_score:.3f}
-
-{"=" * 60}
-
-Nested Chronological CV Report {nested}
-
-{"=" * 60}
-
-Hyperparameter Tuning Report: {tuning}
-
-{"=" * 60}
-""").strip()

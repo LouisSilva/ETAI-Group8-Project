@@ -25,26 +25,29 @@ def predict(
     if output_regression and regressor is None:
         raise ValueError("A regressor is required for regression predictions.")
 
+    classification_target = config["tasks"]["classification"]["target"]
+    regression_target = config["tasks"]["regression"]["target"]
+
     # Same steps as in training: add the customer columns, then clean
     clients = load_data(config["data"]["csv_paths"]["clients"])
     input_df = join_clients(input_df, clients, **config["data"]["join_clients"])
     cleaned_df = clean_dataset(input_df, config["cleaning"])   # no row removal: every row needs a prediction
     cleaned_df = add_engineered_features(cleaned_df, config["preprocessing"].get("engineered_features", {}))
 
-    X, _, _ = split_features_target(cleaned_df, config["preprocessing"])
+    X, _, _ = split_features_target(cleaned_df, config)
     X_clf = X[classifier.feature_names_in_]
 
     predictions = pd.DataFrame({"ID": cleaned_df["ID"].to_numpy()})
 
     if output_probability:
-        predictions["proba__repeat_purchase_90d"] = classifier.predict_proba(X_clf)[:, 1]
+        predictions[f"proba_{classification_target}"] = classifier.predict_proba(X_clf)[:, 1]
 
     # Return early if the other two options aren't enabled
     if not output_prediction and not output_regression: return predictions
 
     y_clf_pred = classifier.predict(X_clf).astype(int)
     if output_prediction:
-        predictions["repeat_purchase_90d"] = y_clf_pred
+        predictions[classification_target] = y_clf_pred
 
     if output_regression:
         returning_customers = y_clf_pred == 1
@@ -54,7 +57,7 @@ def predict(
             X_reg = X[regressor.feature_names_in_]
             y_reg_pred[returning_customers] = regressor.predict(X_reg.iloc[np.flatnonzero(returning_customers)])
 
-        predictions["spend_next_90d"] = y_reg_pred
+        predictions[regression_target] = y_reg_pred
 
     return predictions
 

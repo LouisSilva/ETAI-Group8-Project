@@ -34,13 +34,16 @@ def run_classification_experiment(
 
     preprocessing_config = config["preprocessing"]
     cv_config = config["cv"]
-    selection_config = config["feature_selection"]
-    anomaly_config = config.get("anomaly", {})
-    outlier_config = config.get("outlier_removal", {})
-    tuning_config = config.get("tuning", {})
+    task_config = config["tasks"]["classification"]
 
-    selection_metric = cv_config["selection_metric"]
-    scorers = build_scorers(cv_config["metrics"])
+    model_config = task_config["models"]
+    selection_config = task_config["feature_selection"]
+    anomaly_config = task_config.get("anomaly", {})
+    outlier_config = task_config.get("outlier_removal", {})
+    tuning_config = task_config.get("tuning", {})
+
+    selection_metric = task_config["selection_metric"]
+    scorers = build_scorers(task_config["metrics"])
     n_jobs = cv_config.get("n_jobs", 1)
 
     outer_cv = CalendarHorizonSplit(
@@ -60,16 +63,25 @@ def run_classification_experiment(
     with tempfile.TemporaryDirectory(prefix="pipeline_cache_") as cache_dir:
         pipeline = build_pipeline(
             preprocessing_config,
-            config["models"],
-            selection_config,
+            model_config,
+            selection_config=selection_config,
             anomaly_config=anomaly_config,
             outlier_config=outlier_config,
-            memory=cache_dir
+            memory=cache_dir,
+            task="classification"
         )
         pipeline.verbose = config["debug"].get("pipeline_verbose_enabled", False)
 
         # Baseline/floor CV
-        floor_pipeline = build_pipeline(preprocessing_config, {"selected_model": "dummy"})
+        floor_pipeline = build_pipeline(
+            preprocessing_config, 
+            {
+                "selected_model": "dummy_classifier",
+                "dummy_classifier": model_config["dummy_classifier"]
+            },
+            task="classification"
+        )
+        
         floor_scores, _ = cross_validate_pipeline(
             floor_pipeline,
             X_dev,
@@ -98,8 +110,8 @@ def run_classification_experiment(
         oof_proba = None
 
         if tuning_config.get("enabled", False):
-            selected_model = config["models"]["selected_model"]
-            search_space = dict(config["tuning"]["search_spaces"].get(selected_model, {}))
+            selected_model = model_config["selected_model"]
+            search_space = dict(tuning_config["search_spaces"].get(selected_model, {}))
             if not search_space:
                 raise ValueError(f"Tuning is enabled, but the selected model '{selected_model!r}' has no search spaces defined in config.yaml.")
 
@@ -197,14 +209,17 @@ def run_regression_experiment(
     t0 = perf_counter()
 
     preprocessing_config = config["preprocessing"]
-    regression_config = config["regression"]
     cv_config = config["cv"]
-    tuning_config = config.get("tuning", {})
-    outlier_config = config.get("outlier_removal", {})
+    task_config = config["tasks"]["regression"]
 
-    model_config = regression_config["models"]
-    selection_metric = regression_config["selection_metric"]
-    scorers = build_scorers(regression_config["metrics"])
+    model_config = task_config["models"]
+    selection_config = task_config["feature_selection"]
+    anomaly_config = task_config.get("anomaly", {})
+    outlier_config = task_config.get("outlier_removal", {})
+    tuning_config = task_config.get("tuning", {})
+
+    selection_metric = task_config["selection_metric"]
+    scorers = build_scorers(task_config["metrics"])
     n_jobs = cv_config.get("n_jobs", 1)
 
     def calendar_cv(n_splits):
@@ -220,14 +235,23 @@ def run_regression_experiment(
         pipeline = build_pipeline(
             preprocessing_config,
             model_config,
-            selection_config=None,
-            anomaly_config=config.get("anomaly", {}),
+            selection_config=selection_config,
+            anomaly_config=anomaly_config,
             outlier_config=outlier_config,
             memory=cache_dir,
+            task="regression"
         )
 
         # Floor: a model predicting the training mean (or median) spend
-        floor_pipeline = build_pipeline(preprocessing_config, {"selected_model": "dummy_regressor"})
+        floor_pipeline = build_pipeline(
+            preprocessing_config, 
+            {
+                "selected_model": "dummy_regressor",
+                "dummy_regressor": model_config["dummy_regressor"]
+            },
+            task="regression"
+        )
+        
         floor_scores, _ = cross_validate_pipeline(
             floor_pipeline, X_dev, y_reg_dev, outer_cv,
             {selection_metric: scorers[selection_metric]}, selection_metric, n_jobs,
@@ -239,8 +263,8 @@ def run_regression_experiment(
 
         study = None
         nested_scores = None
-        if regression_config.get("tuning_enabled", False):
-            search_space = dict(regression_config.get("search_spaces", {}).get(model_config["selected_model"], {}))
+        if tuning_config.get("enabled", False):
+            search_space = dict(tuning_config.get("search_spaces", {}).get(model_config["selected_model"], {}))
             if not search_space:
                 raise ValueError(f"Regression tuning is enabled, but '{model_config['selected_model']}' has no search space in config.yaml.")
 

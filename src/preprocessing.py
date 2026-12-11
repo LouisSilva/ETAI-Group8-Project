@@ -13,16 +13,16 @@ from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, TargetEncoder, 
 from category_encoders import CountEncoder
 
 
-def split_features_target(df: pd.DataFrame, preprocessing_config: dict) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
+def split_features_target(df: pd.DataFrame, config: dict) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
     """
     Takes the DataFrame as input and splits it into the feature set (X), and the target sets for the classification and regression problem.
     
     Returns (X, y_classification, y_regression)
     """
-    classification_target = preprocessing_config["classification_target"]
-    regression_target = preprocessing_config["regression_target"]
+    classification_target = config["tasks"]["classification"]["target"]
+    regression_target = config["tasks"]["regression"]["target"]
     
-    drop_columns = set(preprocessing_config.get("drop_columns", []))
+    drop_columns = set(config["preprocessing"].get("drop_columns", []))
     drop_columns.update([classification_target, regression_target])
 
     X = df.drop(columns=list(drop_columns), errors="ignore").copy()

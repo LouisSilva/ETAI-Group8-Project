@@ -48,8 +48,8 @@ def oblique_random_forest(
     return BaggingClassifier(estimator=oblique_tree, n_estimators=n_estimators, random_state=random_state, n_jobs=n_jobs)
 
 
-_MODELS = {
-    "dummy": DummyClassifier, # always predicts the most frequent class
+_CLASSIFIERS = {
+    "dummy_classifier": DummyClassifier, # always predicts the most frequent class
     "logistic_regression": LogisticRegression,
     "decision_tree": DecisionTreeClassifier,
     "random_forest": RandomForestClassifier,
@@ -59,25 +59,32 @@ _MODELS = {
     "hist_gradient_boosting": HistGradientBoostingClassifier,
     "naive_bayes": GaussianNB,
     "xgboost": XGBClassifier,
-    
-    # Regressors (task: regression, `spend_next_90d`)
-    "dummy_regressor": DummyRegressor,   # always predicts the mean (or the median)
-    "ridge": Ridge,
-    "random_forest_regressor": RandomForestRegressor,
-    "hist_gradient_boosting_regressor": HistGradientBoostingRegressor,
-    "xgboost_regressor": XGBRegressor,
 }
 
 
-def build_model(model_config: dict):
-    selected_model = model_config["selected_model"]
+_REGRESSORS = {
+    "dummy_regressor": DummyRegressor,   # always predicts the mean (or the median)
+    "ridge": Ridge,
+    "random_forest": RandomForestRegressor,
+    "hist_gradient_boosting": HistGradientBoostingRegressor,
+    "xgboost": XGBRegressor,
+}
 
+
+def build_model(model_config: dict, task: str = "classification"):
+    registries = {
+        "classification": _CLASSIFIERS,
+        "regression": _REGRESSORS,
+    }
+
+    registry = registries[task]
+    selected_model = model_config["selected_model"]
     params = model_config.get(selected_model, {})
-    model = _MODELS[selected_model](**params)
+    model = registry[selected_model](**params)
 
     # Regression only: fit on log(1 + y) and transform predictions back to euros (EDA 2.1).
     # The model's hyperparameters are then tuned as model__regressor__<param>.
-    if model_config.get("log_target", False):
+    if task == "regression" and model_config.get("log_target", False):
         model = TransformedTargetRegressor(regressor=model, func=np.log1p, inverse_func=np.expm1)
     return model
 
@@ -88,7 +95,8 @@ def build_pipeline(
     selection_config: dict = None,
     anomaly_config: dict = None,
     outlier_config: dict = None,
-    memory=None
+    memory=None,
+    task: str = "classification"
 ) -> Pipeline:
     """
     The estimator that is cross-validated, tuned and refit: preprocessing, feature selection
@@ -113,10 +121,13 @@ def build_pipeline(
             random_state=selection_config.get("random_state")
         )))
         
-    model = build_model(model_config)
+    model = build_model(model_config, task)
     if outlier_config and outlier_config.get("enabled", False):
-        model = TrainingOutlierRemoval(model, eps_quantile=outlier_config.get("eps_quantile", 0.95),
-                                       min_samples=outlier_config.get("min_samples", 10))
+        model = TrainingOutlierRemoval(
+            model, 
+            eps_quantile=outlier_config.get("eps_quantile", 0.95),
+            min_samples=outlier_config.get("min_samples", 10)
+        )
 
     steps.append(("model", model))
     return Pipeline(steps, memory=memory)

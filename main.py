@@ -32,7 +32,7 @@ def train_classification(is_save_model_enabled: bool, model_path: Path | None) -
 
     # Split the dataframe into features (X), and the targets (y_clf = the classification target, and y_reg = the regression target)
     preprocessing_config = config["preprocessing"]
-    X, y_clf, y_reg = split_features_target(df_cleaned, preprocessing_config)
+    X, y_clf, y_reg = split_features_target(df_cleaned, config)
 
     # Create a development and test set for both the classification and regression task. 
     # Every decision uses the development set only; the test set stays locked
@@ -52,8 +52,8 @@ def train_classification(is_save_model_enabled: bool, model_path: Path | None) -
     report = experiment.report
     new_scoreboard_row = report.to_scoreboard_row()
 
-    output_cfg = config.get("output", {})
-    results_dir = Path(output_cfg.get("results_dir", "results"))
+    output_cfg = config["tasks"]["classification"]["output"]
+    results_dir = Path(output_cfg["results_dir"])
 
     scoreboard = Scoreboard(task="classification", path=results_dir / "runs.csv")
     scoreboard.save_score(new_scoreboard_row)
@@ -70,7 +70,7 @@ def train_classification(is_save_model_enabled: bool, model_path: Path | None) -
     if not is_save_model_enabled: return
 
     # ----- Fit final classifier on all labelled train.csv observations ----- #
-    model_path = Path(model_path or config["output"].get("model_path", "./models/classification.joblib"))
+    model_path = Path(model_path or output_cfg["model_path"])
     model_path.parent.mkdir(parents=True, exist_ok=True)
 
     final_classifier = experiment.selected_pipeline
@@ -98,13 +98,13 @@ def train_regression(is_save_model_enabled: bool, model_path: Path | None) -> No
     apply_row_removals(df_cleaned, config["cleaning"]["row_removals"])
     df_cleaned = add_engineered_features(df_cleaned, config["preprocessing"].get("engineered_features", {}))
 
-    X, y_clf, y_reg = split_features_target(df_cleaned, config["preprocessing"])
+    X, y_clf, y_reg = split_features_target(df_cleaned, config)
 
     # Same chronological development/test split as the classification
     X_dev, X_test, y_clf_dev, y_clf_test, y_reg_dev, y_reg_test = development_test_split(X, y_clf, y_reg, config["split"])
 
     # Regression rows: development purchases with a known spend
-    known_spend = y_reg_dev.notna()
+    known_spend = y_clf_dev.eq(1) & y_reg_dev.notna()
     X_dev, y_reg_dev = X_dev.loc[known_spend], y_reg_dev.loc[known_spend].astype(float)
 
     preprocessing_config = {
@@ -121,8 +121,9 @@ def train_regression(is_save_model_enabled: bool, model_path: Path | None) -> No
     # ----- Save report and scoreboard ----- #
     report = experiment.report
     new_scoreboard_row = report.to_scoreboard_row()
-
-    results_dir = Path(config.get("output", {}).get("results_dir", "results"))
+    output_cfg = config["tasks"]["regression"]["output"]
+    
+    results_dir = Path(output_cfg["results_dir"])
     scoreboard = Scoreboard(task="regression", path=results_dir / "runs.csv")
     scoreboard.save_score(new_scoreboard_row)
     report_path = save_report(path=results_dir / f"run_{run_id}.txt", report=report, scoreboard=scoreboard)
@@ -133,11 +134,11 @@ def train_regression(is_save_model_enabled: bool, model_path: Path | None) -> No
     if not is_save_model_enabled: return
 
     # ----- Fit the final regressor on every labelled purchase with a known spend ----- #
-    model_path = Path(model_path or config["output"].get("regression_model_path", "./models/regression.joblib"))
+    model_path = Path(model_path or output_cfg["model_path"])
     model_path.parent.mkdir(parents=True, exist_ok=True)
 
     final_regressor = experiment.selected_pipeline
-    known = y_reg.notna()
+    known = y_clf_dev.eq(1) & y_reg.notna()
     final_regressor.fit(X.loc[known], y_reg.loc[known].astype(float))
 
     joblib.dump(final_regressor, model_path)
