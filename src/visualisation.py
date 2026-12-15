@@ -80,3 +80,59 @@ def heatmap(matrix: pd.DataFrame, title: str) -> go.Figure:
     fig = px.imshow(matrix, color_continuous_scale="RdBu_r", zmin=-1, zmax=1, title=title, aspect="auto")
     fig.update_layout(height=800)
     return fig
+
+# ----- Trends and seasonality (EDA 2.1) ----- #
+
+def year_month_heatmap(counts: pd.DataFrame, title: str) -> go.Figure:
+    """Heatmap of a year x month table of counts (rows = years, columns = months 1-12), values printed."""
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    fig = px.imshow(counts.to_numpy(), x=[months[m - 1] for m in counts.columns], y=[str(y) for y in counts.index],
+                    color_continuous_scale="Blues", text_auto=True, aspect="auto", title=title)
+    fig.update_layout(height=60 + 34 * len(counts), coloraxis_colorbar_title="purchases")
+    return fig
+
+
+def rate_with_band(table: pd.DataFrame, title: str, x_label: str, y_label: str,
+                   reference: float | None = None, smooth: pd.Series | None = None) -> go.Figure:
+    """
+    Rate per period with its confidence band (`table` columns: rate, low, high, in 0-1), an optional
+    smoothed line (e.g. a 12-month rolling mean) and an optional dashed reference (e.g. the overall rate).
+    """
+    x = table.index
+    fig = go.Figure([
+        go.Scatter(x=x, y=table["high"] * 100, line=dict(width=0), showlegend=False, hoverinfo="skip"),
+        go.Scatter(x=x, y=table["low"] * 100, fill="tonexty", line=dict(width=0), fillcolor="rgba(47,111,222,0.15)",
+                   name="95% interval", hoverinfo="skip"),
+        go.Scatter(x=x, y=table["rate"] * 100, mode="lines+markers", name="rate", line=dict(color="#2f6fde")),
+    ])
+    if smooth is not None:
+        fig.add_trace(go.Scatter(x=smooth.index, y=smooth * 100, mode="lines", name="12-month mean",
+                                 line=dict(color="#202124", width=2)))
+    if reference is not None:
+        fig.add_hline(y=reference * 100, line_dash="dash", line_color="#5f6368", annotation_text="overall")
+    fig.update_layout(title=title, xaxis_title=x_label, yaxis_title=y_label, height=400)
+    return fig
+
+
+def stl_panels(stl_result, title: str) -> go.Figure:
+    """The four parts of an STL decomposition (observed, trend, seasonal, residual) stacked, sharing the x axis."""
+    parts = {"observed": stl_result.observed, "trend": stl_result.trend,
+             "seasonal": stl_result.seasonal, "residual": stl_result.resid}
+    fig = make_subplots(rows=4, cols=1, shared_xaxes=True, subplot_titles=list(parts), vertical_spacing=0.06)
+    for row, values in enumerate(parts.values(), start=1):
+        kind = go.Bar if row == 4 else go.Scatter
+        fig.add_trace(kind(x=values.index, y=values.values, showlegend=False), row=row, col=1)
+    fig.update_layout(title=title, height=650)
+    return fig
+
+
+def acf_bars(acf_values, n_rows: int, title: str, highlight: tuple = ()) -> go.Figure:
+    """Autocorrelation per lag (lag 0 left out), with the approximate 95% band of +-1.96/sqrt(n); `highlight` lags in blue."""
+    lags = list(range(1, len(acf_values)))
+    colors = ["#2f6fde" if lag in highlight else "#9aa0a6" for lag in lags]
+    fig = go.Figure(go.Bar(x=lags, y=acf_values[1:], marker_color=colors))
+    band = 1.96 / n_rows ** 0.5
+    for y in (band, -band):
+        fig.add_hline(y=y, line_dash="dash", line_color="#5f6368")
+    fig.update_layout(title=title, xaxis_title="lag (months)", yaxis_title="autocorrelation", height=350)
+    return fig

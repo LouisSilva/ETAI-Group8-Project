@@ -19,6 +19,7 @@ from .sklearn_extensions import CalendarHorizonSplit
 class ExperimentResult:
     selected_pipeline: Pipeline
     report: ClassificationReport | RegressionReport
+    oof_predictions: np.ndarray | None = None   # out-of-fold predictions of the reported CV (regression: spend range)
 
 
 def run_classification_experiment(
@@ -257,7 +258,7 @@ def run_regression_experiment(
             {selection_metric: scorers[selection_metric]}, selection_metric, n_jobs,
         )
 
-        untuned_scores, _ = cross_validate_pipeline(
+        untuned_scores, oof_predictions = cross_validate_pipeline(
             pipeline, X_dev, y_reg_dev, outer_cv, scorers, selection_metric, n_jobs,
         )
 
@@ -279,7 +280,7 @@ def run_regression_experiment(
                 for name, spec in search_space.items()
             }
 
-            nested_scores, _ = nested_cross_validate(
+            nested_scores, oof_predictions = nested_cross_validate(
                 pipeline, X_dev, y_reg_dev, outer_cv, inner_cv, scorers, selection_metric,
                 search_space, tuning_config["n_trials"], tuning_config["random_state"], n_jobs=n_jobs,
             )
@@ -300,4 +301,4 @@ def run_regression_experiment(
         selected_pipeline = clone(pipeline).set_params(memory=None)
 
     print(f"Experiment complete. Runtime: {(perf_counter() - t0):.2f} seconds")
-    return ExperimentResult(selected_pipeline=selected_pipeline, report=report)
+    return ExperimentResult(selected_pipeline=selected_pipeline, report=report, oof_predictions=oof_predictions)

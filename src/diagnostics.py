@@ -143,3 +143,36 @@ def missingness_vs_target(df: pd.DataFrame, columns: list[str], target: str, row
             "Cramér's V": round(np.sqrt(chi2 / table.values.sum()), 3),
         }
     return pd.DataFrame(results).T
+
+# ----- Trends and seasonality (EDA 2.1) ----- #
+
+def rate_by_period(target: pd.Series, period: pd.Series, z: float = 1.96) -> pd.DataFrame:
+    """
+    Rate of a binary `target` per value of `period` (a month, a weekday...), with the number of rows and
+    a 95% Wilson interval, which stays inside [0, 1] and is reliable for small groups.
+    """
+    grouped = pd.DataFrame({"y": target.astype(float), "period": period}).dropna().groupby("period")["y"]
+    n, rate = grouped.size(), grouped.mean()
+    centre = (rate + z ** 2 / (2 * n)) / (1 + z ** 2 / n)
+    half = z * np.sqrt(rate * (1 - rate) / n + z ** 2 / (4 * n ** 2)) / (1 + z ** 2 / n)
+    return pd.DataFrame({"rows": n, "rate": rate, "low": centre - half, "high": centre + half})
+
+
+def chi2_with_cramers_v(a: pd.Series, b: pd.Series) -> dict:
+    """
+    Chi-square test of independence between two categorical series, with Cramér's V as effect size
+    (0 = independent, 1 = one determines the other; around 0.1 is small, 0.3 medium, 0.5 large).
+    """
+    table = pd.crosstab(a, b)
+    chi2, p_value, dof, _ = chi2_contingency(table)
+    v = np.sqrt(chi2 / (table.to_numpy().sum() * (min(table.shape) - 1)))
+    return {"chi2": round(float(chi2), 1), "dof": int(dof), "p_value": float(p_value), "cramers_v": round(float(v), 3)}
+
+
+def seasonal_strength(stl_result) -> float:
+    """
+    Strength of the seasonal part of an STL decomposition: max(0, 1 - Var(residual) / Var(seasonal + residual)).
+    0 = no seasonality, 1 = the series is all season; above about 0.6 is a strong seasonal pattern.
+    """
+    resid, seasonal = np.asarray(stl_result.resid), np.asarray(stl_result.seasonal)
+    return float(max(0.0, 1 - np.var(resid) / np.var(seasonal + resid)))

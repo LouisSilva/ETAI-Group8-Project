@@ -163,3 +163,80 @@ There is also a shortened version:
 ```cmd
 python main.py p models/classification.joblib -oc -i data/test.csv -o results/kaggle_submission.csv
 ```
+
+## Client Interface
+
+For one new purchase, the client interface returns the probability and decision of a repeat
+purchase within 90 days, the expected spend (with a likely range), the expected value
+(probability x spend), a recommended commercial action and the reasons behind both predictions
+(SHAP). It works for **returning customers** (their history is rebuilt from `train.csv`) and
+**new customers** (no history). Train both models first (see Train Command); the client only
+loads them and never retrains. The same commands work on macOS, Linux and Windows.
+
+### In the terminal
+
+A returning customer: give the `customer_id` and the amount of the purchase. The date defaults
+to today; other basket values default to the customer's last basket, scaled to the amount.
+
+```cmd
+python main.py client --customer 519184 --payable 286.37 --date 2025-03-10
+```
+
+A new customer:
+
+```cmd
+python main.py client --new --payable 500 --date 2025-03-10
+```
+
+The same, from a JSON file (examples in `examples/`):
+
+```cmd
+python main.py client --input examples/returning_customer.json
+python main.py client --input examples/new_customer.json
+```
+
+What-if analysis: `--set COLUMN=VALUE` (repeatable) overrides any column, history included. Use
+it also when the customer bought after the end of `train.csv` (the output warns when this may be
+the case):
+
+```cmd
+python main.py client --customer 519184 --payable 286.37 --date 2025-03-10 --set purchase_count_365d=1
+```
+
+Basket flags (all optional): `--gross --net --tax --shipping --line-discount --global-discount
+--cost --details --invoices --payment-type --salesperson --zone --transport --warehouse --series`.
+Add `--no-explain` to skip the SHAP reasons. `python main.py client --help` lists everything.
+
+### Call list for the commercial team
+
+Scores every purchase of a CSV (`test.csv` schema) and writes a ranked call list: segment
+(Protect (VIP), Nurture, Win back, Low priority), action, expected value, value at risk, whether
+a retention incentive pays for itself, and the main reason:
+
+```cmd
+python main.py client --batch data/test.csv --out results/call_list.csv
+```
+
+The decision threshold, segment cut-off and incentive assumptions are in `client:` in
+`config.yaml`. The call list gives the same probabilities and decisions as `main.py predict`.
+
+### Web app
+
+The same interface as a web app (single purchase with what-if sliders, customer profile, call
+list with download):
+
+```cmd
+python main.py app
+```
+
+It opens in the browser at http://localhost:8501; press Ctrl+C in the terminal to stop it.
+
+## Tests
+
+`tests/test_history.py` checks that the client rebuilds a customer's history the same way the
+dataset does: every `train.csv` purchase is rebuilt from the customer's earlier purchases and
+compared with its recorded values.
+
+```cmd
+python -m pytest
+```

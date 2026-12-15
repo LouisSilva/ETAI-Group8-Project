@@ -1,0 +1,11 @@
+{
+  "customer_id": null,
+  "purchase_date": "2025-03-10",
+  "basket": {
+    "total_amount_payable": 500.0,
+    "gross_total": 650.0,
+    "total_line_item_discount": 250.0,
+    "details_count": 12
+  },
+  "overrides": {}
+}

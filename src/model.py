@@ -118,6 +118,7 @@ def build_pipeline(
     if selection_config and selection_config.get("enabled", False):
         steps.append(("select", VoteSelector(
             min_votes=selection_config.get("min_votes", 2),
+            lasso_C=selection_config.get("lasso_C", 0.01),
             random_state=selection_config.get("random_state")
         )))
         

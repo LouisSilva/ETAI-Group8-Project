@@ -236,6 +236,14 @@ preprocessing:
     discount_rate: "(total_line_item_discount + total_global_discount) / gross_total"
     margin_rate: "(net_total - cost) / net_total"
 
+  # Features computed from the purchase date only (EDA 2.1, Seasonality; kept or dropped by the ablation in EDA 2.5).
+  # Dates are anonymised with intervals preserved: the 4-month cycle is real, the month names may not be.
+  calendar_features:
+    enabled: true
+    cycle_months: 12                 # month_sin / month_cos place the month on a 12-month circle
+    spike_months: [3, 7, 11]         # months of the volume peaks, 4 months apart (EDA 2.1)
+    features: ["month_sin", "month_cos", "spike_month", "days_to_next_spike"]
+
 
 
 split:
@@ -313,6 +321,13 @@ tasks:
       method: "lof"
       n_neighbours: 30
       random_state: 42
+
+    # DBSCAN removes outlying rows from the TRAINING rows of each fold only (EDA 2.4); every row is still predicted.
+    # eps = the eps_quantile of the distances to the min_samples-th nearest neighbour.
+    outlier_removal:
+      enabled: false
+      eps_quantile: 0.95
+      min_samples: 10
 
     feature_selection:
       enabled: false
@@ -426,6 +441,12 @@ tasks:
       n_neighbours: 20
       random_state: 42
 
+    # Same as the classification: DBSCAN on each fold's training rows only (EDA 2.4)
+    outlier_removal:
+      enabled: false
+      eps_quantile: 0.95
+      min_samples: 10
+
     feature_selection:
       enabled: false
 
@@ -461,4 +482,37 @@ tasks:
 
     output:
       model_path: "./models/regression.joblib"
+      spend_range_path: "./models/regression_spend_range.json"   # written with the model; used by the client interface
       results_dir: "./results/regression"
+
+
+
+# Client interface (main.py client, main.py app): one purchase -> return probability, decision,
+# spend, expected value, recommended action and the reasons behind them.
+client:
+  threshold: 0.5                    # P(return) at or above -> "will return"; 0.5 = the Kaggle pipeline's decision
+  spend_range_quantiles: [0.1, 0.9] # spend range shown = 10th-90th percentile of the regressor's CV errors
+  top_reasons: 3                    # SHAP reasons shown per prediction
+  shap_background_rows: 200         # train rows used by the explainer when the model is not a single tree model
+  history_warning_days: 120         # warn when the purchase is this long after the customer's last known purchase
+
+  # Commercial segments: predicted returners vs non-returners, split by predicted spend.
+  # high_value_spend: the median 90-day spend of returning customers in train.csv (EUR 986).
+  high_value_spend: 1000
+  # Economics of a retention incentive (assumptions to discuss with the commercial team):
+  margin_rate: 0.50                 # gross margin on spend; median (net - cost) / net in train.csv
+  incentive_cost: 25                # cost of one retention action (EUR)
+  incentive_uplift: 0.10            # assumed rise in P(return) when the action is taken
+
+  # Names shown for anonymised categories. The data keeps its own values; the interface shows and
+  # accepts the shown names (e.g. "Salesperson 1" for "VLOOKUP Master 1") and converts them back.
+  display_labels:
+    salesperson:      {raw: "VLOOKUP Master ",            shown: "Salesperson "}
+    payment_type:     {raw: "Maybe Tomorrow Payment ",    shown: "Payment "}
+    commercial_zone:  {raw: "Decorative Dashboard Zone ", shown: "Zone "}
+    warehouse:        {raw: "Final Excel Warehouse ",     shown: "Warehouse "}
+    transport_method: {raw: "Maybe Tomorrow Delivery ",   shown: "Delivery "}
+    document_series:  {raw: "Ctrl Z Series ",             shown: "Series "}
+
+  # Batch call list (main.py client --batch)
+  call_list_path: "./results/call_list.csv"

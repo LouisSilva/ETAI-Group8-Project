@@ -7,7 +7,21 @@ import numpy as np
 from .config import load_yaml_config
 from .data import load_data, join_clients
 from .cleaning import clean_dataset
-from .preprocessing import split_features_target, add_engineered_features
+from .preprocessing import split_features_target, add_features
+
+def prepare_features(input_df: pd.DataFrame, config: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Same steps as in training, for purchases to predict: add the customer columns, clean (no row
+    removal: every row needs a prediction) and add the engineered features.
+    Returns (cleaned purchases, model features X). Used by batch prediction and the client interface.
+    """
+    clients = load_data(config["data"]["csv_paths"]["clients"])
+    input_df = join_clients(input_df, clients, **config["data"]["join_clients"])
+    cleaned_df = clean_dataset(input_df, config["cleaning"])
+    cleaned_df = add_features(cleaned_df, config["preprocessing"])
+    X, _, _ = split_features_target(cleaned_df, config)
+    return cleaned_df, X
+
 
 def predict(
     input_df: pd.DataFrame,
@@ -28,13 +42,8 @@ def predict(
     classification_target = config["tasks"]["classification"]["target"]
     regression_target = config["tasks"]["regression"]["target"]
 
-    # Same steps as in training: add the customer columns, then clean
-    clients = load_data(config["data"]["csv_paths"]["clients"])
-    input_df = join_clients(input_df, clients, **config["data"]["join_clients"])
-    cleaned_df = clean_dataset(input_df, config["cleaning"])   # no row removal: every row needs a prediction
-    cleaned_df = add_engineered_features(cleaned_df, config["preprocessing"].get("engineered_features", {}))
-
-    X, _, _ = split_features_target(cleaned_df, config)
+    # Same steps as in training: add the customer columns, clean, add the engineered features
+    cleaned_df, X = prepare_features(input_df, config)
     X_clf = X[classifier.feature_names_in_]
 
     predictions = pd.DataFrame({"ID": cleaned_df["ID"].to_numpy()})

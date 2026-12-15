@@ -1,0 +1,9 @@
+{
+  "customer_id": 519184,
+  "purchase_date": "2025-03-10",
+  "basket": {
+    "total_amount_payable": 286.37,
+    "salesperson": "Salesperson 1"
+  },
+  "overrides": {}
+}

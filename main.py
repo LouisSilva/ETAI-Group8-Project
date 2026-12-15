@@ -1,12 +1,14 @@
 from datetime import datetime
 from pathlib import Path
 import argparse
+import json
 import joblib
+import numpy as np
 
 from src.config import load_yaml_config
 from src.data import load_data, join_clients
 from src.cleaning import clean_dataset, apply_row_removals
-from src.preprocessing import split_features_target, development_test_split, add_engineered_features
+from src.preprocessing import split_features_target, development_test_split, add_features
 from src.experiments import run_classification_experiment, run_regression_experiment
 from src.reports import Scoreboard, save_report
 from src.predict import predict_csv
@@ -27,8 +29,8 @@ def train_classification(is_save_model_enabled: bool, model_path: Path | None) -
     # Training data only: remove the empty and duplicate rows (EDA 1.8)
     apply_row_removals(df_cleaned, config["cleaning"]["row_removals"])
 
-    # Ratio features computed row by row (EDA 2.5)
-    df_cleaned = add_engineered_features(df_cleaned, config["preprocessing"].get("engineered_features", {}))
+    # Ratio features (EDA 2.5) and calendar features (EDA 2.1), computed row by row
+    df_cleaned = add_features(df_cleaned, config["preprocessing"])
 
     # Split the dataframe into features (X), and the targets (y_clf = the classification target, and y_reg = the regression target)
     preprocessing_config = config["preprocessing"]
@@ -96,7 +98,7 @@ def train_regression(is_save_model_enabled: bool, model_path: Path | None) -> No
     df_raw = join_clients(df_raw, clients, **config["data"]["join_clients"])
     df_cleaned = clean_dataset(df_raw, config["cleaning"])
     apply_row_removals(df_cleaned, config["cleaning"]["row_removals"])
-    df_cleaned = add_engineered_features(df_cleaned, config["preprocessing"].get("engineered_features", {}))
+    df_cleaned = add_features(df_cleaned, config["preprocessing"])
 
     X, y_clf, y_reg = split_features_target(df_cleaned, config)
 
@@ -143,6 +145,97 @@ def train_regression(is_save_model_enabled: bool, model_path: Path | None) -> No
 
     joblib.dump(final_regressor, model_path)
     print(f"Model saved to {model_path}")
+
+    # Spend range for the client interface: how far the CV predictions fell from the true spend, as
+    # ratios of (1 + spend). Out-of-fold, so the range reflects errors on purchases the model did not see.
+    oof = experiment.oof_predictions
+    valid = np.isfinite(oof) & (oof > -1)
+    log_errors = np.log1p(y_reg_dev.to_numpy()[valid]) - np.log1p(oof[valid])
+    low_q, high_q = config["client"]["spend_range_quantiles"]
+    interval = {
+        "quantiles": [low_q, high_q],
+        "log_error": [float(np.quantile(log_errors, low_q)), float(np.quantile(log_errors, high_q))],
+        "oof_rows": int(valid.sum()),
+        "run_id": run_id,
+    }
+    interval_path = Path(output_cfg["spend_range_path"])
+    interval_path.write_text(json.dumps(interval, indent=2))
+    print(f"Spend range saved to {interval_path}")
+
+
+# Optional basket flags of the client command: (flag, column, type)
+BASKET_FLAGS = [
+    ("--gross", "gross_total", float), ("--net", "net_total", float), ("--tax", "total_tax", float),
+    ("--shipping", "total_shipping", float), ("--line-discount", "total_line_item_discount", float),
+    ("--global-discount", "total_global_discount", float), ("--cost", "cost", float),
+    ("--details", "details_count", int), ("--invoices", "invoice_count_current_purchase", int),
+    ("--payment-type", "payment_type", str), ("--salesperson", "salesperson", str),
+    ("--zone", "commercial_zone", str), ("--transport", "transport_method", str),
+    ("--warehouse", "warehouse", str), ("--series", "document_series", str),
+]
+
+
+def _parse_value(text: str):
+    """'10' -> 10.0, 'abc' -> 'abc' (values given with --set)."""
+    try:
+        return float(text)
+    except ValueError:
+        return text
+
+
+def run_client(args) -> None:
+    """The client interface in the terminal: one purchase, or a CSV of purchases as a call list."""
+    import pandas as pd
+    from src.client import Client, ModelsNotFoundError, format_result
+
+    config = load_yaml_config()
+    try:
+        client = Client(config)
+    except ModelsNotFoundError as error:
+        raise SystemExit(str(error))
+
+    if args.batch:
+        call_list = client.call_list(pd.read_csv(args.batch), explain=args.explain)
+        out = Path(args.out or config["client"]["call_list_path"])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        call_list.to_csv(out, index=False)
+        print(f"{len(call_list)} purchases scored -> {out}")
+        print(call_list["segment"].value_counts().rename("purchases").to_string())
+        return
+
+    request = json.loads(args.input.read_text()) if args.input else {}
+    customer_id = args.customer if args.customer is not None else (None if args.new else request.get("customer_id"))
+    purchase_date = args.date or request.get("purchase_date") or datetime.now().strftime("%Y-%m-%d")
+    basket = dict(request.get("basket", {}))
+    if args.payable is not None:
+        basket["total_amount_payable"] = args.payable
+    for _, column, _ in BASKET_FLAGS:
+        if getattr(args, column) is not None:
+            basket[column] = getattr(args, column)
+    if "total_amount_payable" not in basket:
+        raise SystemExit("Give the purchase amount with --payable (or total_amount_payable in the JSON basket).")
+
+    overrides = dict(request.get("overrides", {}))
+    for item in args.set:
+        column, sep, value = item.partition("=")
+        if not sep:
+            raise SystemExit(f"--set expects COLUMN=VALUE, got {item!r}")
+        overrides[column.strip()] = _parse_value(value.strip())
+
+    try:
+        result = client.score_purchase(purchase_date, basket, customer_id, overrides, explain=args.explain)
+    except ValueError as error:
+        raise SystemExit(str(error))
+    print(format_result(result))
+
+
+def run_app(args) -> None:
+    """Starts the Streamlit app (app/streamlit_app.py)."""
+    import subprocess
+    import sys
+    root = Path(__file__).resolve().parent      # .streamlit/config.toml is read from here
+    print("Starting the app; it opens in your browser. Press Ctrl+C here to stop it.")
+    subprocess.run([sys.executable, "-m", "streamlit", "run", str(root / "app" / "streamlit_app.py")], cwd=root, check=False)
 
 
 def main() -> None:
@@ -272,8 +365,35 @@ def main() -> None:
     )
 
     # ----- Client Interface Commands ----- #
-    # Read the project pdf guide
-    # The regression model would only be ran on observations where the classification model predicted `repeat_thingybob_90d` == 1
+    client_parser = commands.add_parser(
+        "client",
+        aliases=["c"],
+        help="Score one new purchase (returning or new customer), or a CSV of purchases as a call list",
+        description="Examples:\n"
+                    "  python main.py client --customer 519184 --payable 286.37\n"
+                    "  python main.py client --new --payable 500 --date 2026-12-14\n"
+                    "  python main.py client --input examples/returning_customer.json\n"
+                    "  python main.py client --customer 519184 --payable 286.37 --set days_since_previous_purchase=10\n"
+                    "  python main.py client --batch data/test.csv",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    who = client_parser.add_mutually_exclusive_group()
+    who.add_argument("--customer", "-c", type=int, help="customer_id of a returning customer (history read from train.csv)")
+    who.add_argument("--new", action="store_true", help="A new customer with no purchase history")
+    client_parser.add_argument("--date", "-d", default=None, help="Purchase date, YYYY-MM-DD (default: today)")
+    client_parser.add_argument("--payable", "-p", type=float, help="Total amount payable of the purchase (EUR)")
+    for flag, column, kind in BASKET_FLAGS:
+        client_parser.add_argument(flag, dest=column, type=kind, default=None, help=f"Basket: {column}")
+    client_parser.add_argument("--input", "-i", type=Path, help="JSON file with customer_id, purchase_date, basket and overrides")
+    client_parser.add_argument("--set", "-s", action="append", default=[], metavar="COLUMN=VALUE",
+                               help="Override any column, history included (repeatable): what-if analysis")
+    client_parser.add_argument("--batch", "-b", type=Path, help="Score every purchase of a CSV (test.csv schema) into a call list")
+    client_parser.add_argument("--out", "-o", type=Path, default=None, help="Call list output path (default: from config.yaml)")
+    client_parser.add_argument("--no-explain", dest="explain", action="store_false", help="Skip the SHAP reasons (faster)")
+    client_parser.set_defaults(func=run_client)
+
+    app_parser = commands.add_parser("app", help="Open the client interface as a web app (Streamlit)")
+    app_parser.set_defaults(func=run_app)
 
     args = parser.parse_args()
     args.func(args)

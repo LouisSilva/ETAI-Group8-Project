@@ -1,0 +1,7 @@
+# Streamlit settings for `python main.py app`: start without the first-run email prompt (it would
+# block a fresh clone) and without sending usage statistics.
+[server]
+showEmailPrompt = false
+
+[browser]
+gatherUsageStats = false

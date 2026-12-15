@@ -147,6 +147,57 @@ def add_engineered_features(df: pd.DataFrame, features: dict) -> pd.DataFrame:
     return out
 
 
+CALENDAR_FEATURES = ("month_sin", "month_cos", "spike_month", "days_to_next_spike")
+
+
+def add_calendar_features(df: pd.DataFrame, calendar_config: dict, date_column: str = "purchase_date") -> pd.DataFrame:
+    """
+    Returns a copy of `df` with the calendar features listed in `calendar_config["features"]`, computed
+    from the purchase date only, so they are known at the time of the purchase (EDA 2.1, Seasonality):
+      - month_sin, month_cos: the month as a point on a circle, so December and January are neighbours;
+      - spike_month: 1 in the months of the volume peaks (`spike_months`), 0 otherwise;
+      - days_to_next_spike: days from the purchase to the first day of the next peak month (0 on that day).
+    Dates are anonymised with their intervals preserved: the cycle is real, the month names may not be.
+    Returns `df` unchanged when `enabled` is false.
+    """
+    if not calendar_config or not calendar_config.get("enabled", False):
+        return df
+    unknown = set(calendar_config["features"]) - set(CALENDAR_FEATURES)
+    if unknown:
+        raise ValueError(f"Unknown calendar features {sorted(unknown)}; options: {list(CALENDAR_FEATURES)}")
+
+    out = df.copy()
+    dates = pd.to_datetime(out[date_column])
+    month = dates.dt.month
+    cycle = calendar_config.get("cycle_months", 12)
+    spikes = sorted(calendar_config.get("spike_months", []))
+    wanted = calendar_config["features"]
+
+    if "month_sin" in wanted:
+        out["month_sin"] = np.sin(2 * np.pi * (month - 1) / cycle)
+    if "month_cos" in wanted:
+        out["month_cos"] = np.cos(2 * np.pi * (month - 1) / cycle)
+    if "spike_month" in wanted:
+        out["spike_month"] = month.isin(spikes).astype(float).where(dates.notna())
+    if "days_to_next_spike" in wanted:
+        def days_to_next(date):
+            if pd.isna(date):
+                return np.nan
+            starts = [pd.Timestamp(date.year + y, m, 1) for y in (0, 1) for m in spikes]
+            return min((s - date.normalize()).days for s in starts if s >= date.normalize())
+        out["days_to_next_spike"] = dates.map(days_to_next).astype(float)
+    return out
+
+
+def add_features(df: pd.DataFrame, preprocessing_config: dict) -> pd.DataFrame:
+    """
+    Every feature added before modelling: the row-wise ratios (EDA 2.5) and the calendar features
+    (EDA 2.1). Used by training, batch prediction and the client interface alike, so all get the same features.
+    """
+    out = add_engineered_features(df, preprocessing_config.get("engineered_features", {}))
+    return add_calendar_features(out, preprocessing_config.get("calendar_features", {}))
+
+
 def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
     """
     Builds the unfitted ColumnTransformer described by `preprocessing_config`: scaling and 
