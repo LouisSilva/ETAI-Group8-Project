@@ -4,7 +4,7 @@ import pandas as pd
 
 from sklearn.metrics import classification_report, confusion_matrix, fbeta_score, get_scorer, make_scorer
 from sklearn.model_selection import cross_validate
-from sklearn.base import is_classifier
+from sklearn.base import clone, is_classifier
 
 
 def build_scorers(metrics: list) -> dict:
@@ -94,3 +94,13 @@ def oof_classification_report(y_true, oof_proba, threshold: float = 0.5) -> str:
     
     return (f"Out-of-fold predictions, development set (threshold {threshold}):\n\n"
             f"{cm.to_string()}\n\n{classification_report(y_true, y_pred, zero_division=0)}")
+
+
+def holdout_scores(pipeline, X_train, y_train, X_test, y_test, scorers: dict) -> dict:
+    """
+    Fits a fresh copy of the selected `pipeline` on the development rows and scores it once on the
+    held-out test rows, on every metric in `scorers`. No decision uses these scores: they estimate how
+    the chosen pipeline does on later, unseen purchases.
+    """
+    model = clone(pipeline).fit(X_train, y_train)
+    return {name: float(scorer(model, X_test, y_test)) for name, scorer in scorers.items()}

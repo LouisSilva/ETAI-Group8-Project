@@ -12,6 +12,7 @@ from src.preprocessing import split_features_target, development_test_split, add
 from src.experiments import run_classification_experiment, run_regression_experiment
 from src.reports import Scoreboard, save_report
 from src.predict import predict_csv
+from src.evaluation import build_scorers, holdout_scores
 
 
 def train_classification(is_save_model_enabled: bool, model_path: Path | None) -> None:
@@ -50,8 +51,15 @@ def train_classification(is_save_model_enabled: bool, model_path: Path | None) -
     # ----- Classification experiment ----- #
     experiment = run_classification_experiment(X_dev, y_clf_dev, config, run_id)
 
-    # ----- Save report and scoreboard ----- #
+    # ----- Held-out test set: the selected pipeline is scored once, no decision uses it ----- #
     report = experiment.report
+    report.holdout_scores = holdout_scores(
+        experiment.selected_pipeline, X_dev, y_clf_dev, X_test, y_clf_test.astype(int),
+        build_scorers(config["tasks"]["classification"]["metrics"]),
+    )
+    report.holdout_rows = len(X_test)
+
+    # ----- Save report and scoreboard ----- #
     new_scoreboard_row = report.to_scoreboard_row()
 
     output_cfg = config["tasks"]["classification"]["output"]
@@ -120,8 +128,16 @@ def train_regression(is_save_model_enabled: bool, model_path: Path | None) -> No
     # ----- Regression experiment ----- #
     experiment = run_regression_experiment(X_dev, y_reg_dev, config, run_id)
 
-    # ----- Save report and scoreboard ----- #
+    # ----- Held-out test set: customers who actually returned, scored once ----- #
     report = experiment.report
+    returned = y_clf_test.eq(1) & y_reg_test.notna()
+    report.holdout_scores = holdout_scores(
+        experiment.selected_pipeline, X_dev, y_reg_dev, X_test.loc[returned], y_reg_test.loc[returned].astype(float),
+        build_scorers(config["tasks"]["regression"]["metrics"]),
+    )
+    report.holdout_rows = int(returned.sum())
+
+    # ----- Save report and scoreboard ----- #
     new_scoreboard_row = report.to_scoreboard_row()
     output_cfg = config["tasks"]["regression"]["output"]
     
@@ -140,7 +156,7 @@ def train_regression(is_save_model_enabled: bool, model_path: Path | None) -> No
     model_path.parent.mkdir(parents=True, exist_ok=True)
 
     final_regressor = experiment.selected_pipeline
-    known = y_clf_dev.eq(1) & y_reg.notna()
+    known = y_clf.eq(1) & y_reg.notna()   # every labelled purchase, test period included
     final_regressor.fit(X.loc[known], y_reg.loc[known].astype(float))
 
     joblib.dump(final_regressor, model_path)

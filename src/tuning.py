@@ -1,74 +1,136 @@
 """
 Hyperparameter tuning with Optuna, and nested cross-validation.
 
-Tuning uses the development set only, and scores every candidate by cross-validation of the
+Tuning with Optuna (preprocessing options, model choice and hyperparameters), and nested cross-validation.
+Uses the development set only, and scores every candidate by cross-validation of the
 whole pipeline on the same folds, on the selection metric. The best trial's score is the
 maximum of many noisy scores, so it is optimistic; the honest estimate of "tune, then refit"
 comes from `nested_cross_validate`.
 """
+from copy import deepcopy
+
 import numpy as np
 import pandas as pd
 import optuna
 
-from sklearn.base import clone
 from sklearn.model_selection import cross_val_score
+from sklearn.pipeline import Pipeline
+
 from .evaluation import out_of_fold_values
+from .model import build_task_pipeline
+
+
+class PipelineSearch:
+    """
+    What Optuna searches for one task: preprocessing options, model choice and hyperparameters at once.
+
+    Each trial first draws the pipeline options listed in the task's `tuning -> options` (config paths
+    such as `preprocessing.scaler` or `tasks.classification.models.selected_model`, each with its
+    choices), writes them into a copy of the config and builds the pipeline from it. It then draws the
+    hyperparameters of the model that was chosen (`tuning -> search_spaces -> <model>`), plus
+    `feature_selection -> search_spaces` when selection is on. With no options listed, this is the
+    usual hyperparameter search of the model set in config.yaml.
+    """
+    def __init__(self, config: dict, task: str, memory=None) -> None:
+        self.config = config
+        self.task = task
+        self.memory = memory
+
+    def sample(self, trial) -> tuple[dict, Pipeline]:
+        """Draws one candidate: returns (its config, its unfitted pipeline with the drawn hyperparameters)."""
+        trial_config = deepcopy(self.config)
+        tuning_config = self.config["tasks"][self.task].get("tuning", {})
+        # search_options: false -> only the hyperparameters of the model set in config.yaml are tuned
+        options = (tuning_config.get("options", {}) or {}) if tuning_config.get("search_options", True) else {}
+        for path, choices in options.items():
+            _set_path(trial_config, path, trial.suggest_categorical(path, choices))
+
+        task_config = trial_config["tasks"][self.task]
+        model_name = task_config["models"]["selected_model"]
+        search_space = dict(task_config.get("tuning", {}).get("search_spaces", {}).get(model_name, {}) or {})
+        if task_config.get("feature_selection", {}).get("enabled", False):
+            search_space.update(task_config["feature_selection"].get("search_spaces", {}) or {})
+
+        # The model can be wrapped: outlier removal -> model__estimator__x, log target -> model__regressor__x
+        prefix = "model__"
+        if task_config.get("outlier_removal", {}).get("enabled", False):
+            prefix += "estimator__"
+        if self.task == "regression" and task_config["models"].get("log_target", False):
+            prefix += "regressor__"
+
+        params = {}
+        for name, spec in search_space.items():
+            is_model_param = name.startswith("model__")
+            # Optuna name: prefixed with the model, so two models never share a parameter
+            value = _suggest(trial, f"{model_name}.{name}" if is_model_param else name, spec)
+            params[name.replace("model__", prefix, 1) if is_model_param else name] = value
+
+        pipeline = build_task_pipeline(trial_config, self.task, memory=self.memory).set_params(**params)
+        return trial_config, pipeline
+
+
+def _suggest(trial, name: str, spec: dict):
+    """One value of a search-space entry (`type`: int / float / categorical)."""
+    if spec["type"] == "int":
+        return trial.suggest_int(name, spec["low"], spec["high"], log=spec.get("log", False))
+    if spec["type"] == "float":
+        return trial.suggest_float(name, spec["low"], spec["high"], log=spec.get("log", False))
+    if spec["type"] == "categorical":
+        return trial.suggest_categorical(name, spec["choices"])
+    raise ValueError(f"Unknown search-space type for {name}: {spec['type']}. Options: int, float, categorical")
+
+
+def _set_path(config: dict, path: str, value) -> None:
+    """Sets config["a"]["b"]["c"] = value for path "a.b.c"."""
+    *parents, key = path.split(".")
+    node = config
+    for part in parents:
+        node = node[part]
+    node[key] = value
 
 
 def tune_pipeline(
-    pipeline, 
-    X, 
-    y, 
-    cv, 
-    scorer, 
-    search_space: dict, 
+    search: PipelineSearch,
+    X,
+    y,
+    cv,
+    scorer,
     n_trials: int,
-    random_state: int, 
+    random_state: int,
     n_jobs: int = 1
 ):
     """
-    Runs an Optuna study (seeded TPE sampler) on (X, y). Each trial draws one value per entry
-    of `search_space` (`type`: int / float / categorical; keys are Pipeline parameter names,
-    e.g. `model__max_depth`), sets them on a fresh copy of `pipeline`, and returns its mean
-    CV score over `cv` with `scorer` (the selection metric).
+    Runs an Optuna study (seeded TPE sampler) on (X, y). Each trial draws a candidate from `search`
+    (pipeline options, model and hyperparameters) and returns its mean CV score over `cv` with
+    `scorer` (the selection metric).
 
-    Returns (best_pipeline, study): an unfitted copy of `pipeline` with the best trial's
-    hyperparameters, and the study with every trial (mean score and fold std).
+    Returns (best_pipeline, study, best_config): an unfitted pipeline built from the best trial, the
+    study with every trial (mean score and fold std), and the config of the best trial.
     """
     def objective(trial):
-        params = {}
-        for name, spec in search_space.items():
-            if spec["type"] == "int":
-                params[name] = trial.suggest_int(name, spec["low"], spec["high"], log=spec.get("log", False))
-            elif spec["type"] == "float":
-                params[name] = trial.suggest_float(name, spec["low"], spec["high"], log=spec.get("log", False))
-            elif spec["type"] == "categorical":
-                params[name] = trial.suggest_categorical(name, spec["choices"])
-            else:
-                raise ValueError(f"Unknown search-space type for {name}: {spec['type']}. "
-                                 "Options: int, float, categorical")
-        candidate = clone(pipeline).set_params(**params)
+        _, candidate = search.sample(trial)
         scores = cross_val_score(candidate, X, y, cv=cv, scoring=scorer, n_jobs=n_jobs)
         trial.set_user_attr("std", float(scores.std(ddof=1)))
         return scores.mean()
 
     study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=random_state))
     study.optimize(objective, n_trials=n_trials)
-    best_pipeline = clone(pipeline).set_params(**study.best_params)
-    return best_pipeline, study
+
+    # Rebuild the best candidate from the best trial's values
+    best_config, best_pipeline = search.sample(optuna.trial.FixedTrial(study.best_params))
+    return best_pipeline, study, best_config
 
 
 def nested_cross_validate(
-    pipeline, 
-    X, 
-    y, 
-    outer_cv, 
-    inner_cv, 
-    scorers: dict, 
+    search: PipelineSearch,
+    X,
+    y,
+    outer_cv,
+    inner_cv,
+    scorers: dict,
     selection_metric: str,
-    search_space: dict, 
-    n_trials: int, 
-    random_state: int, 
+    n_trials: int,
+    random_state: int,
     n_jobs: int = 1
 ):
     """
@@ -76,39 +138,31 @@ def nested_cross_validate(
     rows (`tune_pipeline` with `inner_cv`, on `selection_metric`), refit the best pipeline on
     them, and score it on the outer-validation rows, which took no part in the tuning.
 
-    Returns (fold_scores, oof_proba), as `cross_validate_pipeline` does, with two extra kinds
-    of columns: `inner_best` (the tuning score inside that fold) and the hyperparameters chosen.
+    Returns (fold_scores, oof_values), as `cross_validate_pipeline` does, with two extra kinds
+    of columns: `inner_best` (the tuning score inside that fold) and the values chosen.
     """
     rows = []
-    oof_proba = np.full(len(X), np.nan)
+    oof_values = np.full(len(X), np.nan)
     for fold, (train_idx, val_idx) in enumerate(outer_cv.split(X, y), start=1):
         X_train, y_train = X.iloc[train_idx], y.iloc[train_idx]
         X_val, y_val = X.iloc[val_idx], y.iloc[val_idx]
 
-        best_pipeline, study = tune_pipeline(
-            pipeline, 
-            X_train,
-            y_train, 
-            inner_cv, 
-            scorers[selection_metric],
-            search_space, 
-            n_trials, 
-            random_state, 
-            n_jobs
+        best_pipeline, study, _ = tune_pipeline(
+            search, X_train, y_train, inner_cv, scorers[selection_metric], n_trials, random_state, n_jobs
         )
         best_pipeline.fit(X_train, y_train)
 
         train_score = scorers[selection_metric](best_pipeline, X_train, y_train)
         val_scores = {name: scorer(best_pipeline, X_val, y_val) for name, scorer in scorers.items()}
-        oof_proba[val_idx] = out_of_fold_values(best_pipeline, X_val)
-        rows.append({"fold": fold, 
-                     "train": train_score, 
+        oof_values[val_idx] = out_of_fold_values(best_pipeline, X_val)
+        rows.append({"fold": fold,
+                     "train": train_score,
                      "validation": val_scores[selection_metric],
                      "gap": train_score - val_scores[selection_metric], **val_scores,
                      "inner_best": study.best_value, **study.best_params
                     })
-        
-    return pd.DataFrame(rows), oof_proba
+
+    return pd.DataFrame(rows), oof_values
 
 
 def tuning_report(study, nested_scores: pd.DataFrame, selection_metric: str, top: int = 5) -> str:

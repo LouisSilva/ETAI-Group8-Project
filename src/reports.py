@@ -10,6 +10,19 @@ from .evaluation import cv_report, oof_classification_report
 from .tuning import tuning_report
 
 
+def holdout_text(scores: dict | None, rows: int | None) -> str:
+    """Held-out test scores as text (neg_* metrics are shown as positive errors)."""
+    if not scores:
+        return "DISABLED"
+    lines = [f"({rows} purchases, scored once with the pipeline fitted on the development set):", ""]
+    for name, value in scores.items():
+        if name.startswith("neg_"):
+            lines.append(f"    {name[4:]:<30} {-value:,.3f}")
+        else:
+            lines.append(f"    {name:<30} {value:.3f}")
+    return "\n".join(lines)
+
+
 @dataclass
 class ClassificationReport:
     run_id: str
@@ -25,6 +38,8 @@ class ClassificationReport:
     total_features: int | None = None
     selected_features: list[str] | None = None
     selected_min_votes: int | None = None
+    holdout_scores: dict | None = None
+    holdout_rows: int | None = None
 
     # saved_model_path: Path | None = None
 
@@ -103,10 +118,8 @@ class ClassificationReport:
             "std": scores.std(ddof=1),
             "untuned": self.untuned_scores["validation"].mean(),
             "floor": self.baseline_score,
-            **{
-                f"fold_{i}": score
-                for i, score in enumerate(scores, start=1)
-            },
+            **{f"fold_{i}": score for i, score in enumerate(scores, start=1)},
+            **{f"test_{name}": value for name, value in (self.holdout_scores or {}).items()},
         }
 
     def __str__(self) -> str:
@@ -215,7 +228,12 @@ Features kept: {selected_features_text}
 Out-of-Fold Classification Report: {oof_report}
 
 {"=" * 60}
+
+Held-out Test Report {holdout_text(self.holdout_scores, self.holdout_rows)}
+
+{"=" * 60}
 """).strip()
+
 
 
 @dataclass
@@ -226,9 +244,10 @@ class RegressionReport:
     baseline_score: float
     untuned_scores: pd.DataFrame
     development_rows: int
-
     nested_scores: pd.DataFrame | None = None
     study: Any | None = None
+    holdout_scores: dict | None = None
+    holdout_rows: int | None = None
 
     @property
     def prep_cfg(self) -> dict:
@@ -275,6 +294,7 @@ class RegressionReport:
             "untuned": self.untuned_scores["validation"].mean(),
             "floor": self.baseline_score,
             **{f"fold_{i}": score for i, score in enumerate(scores, start=1)},
+            **{f"test_{name}": value for name, value in (self.holdout_scores or {}).items()},
         }
 
     def __str__(self) -> str:
@@ -313,7 +333,12 @@ Nested Chronological CV Report {nested}
 Hyperparameter Tuning Report: {tuning}
 
 {"=" * 60}
+
+Held-out Test Report, customers who actually returned {holdout_text(self.holdout_scores, self.holdout_rows)}
+
+{"=" * 60}
 """).strip()
+
 
 
 class Scoreboard:
@@ -370,6 +395,7 @@ class Scoreboard:
             index=False,
             float_format=lambda value: f"{value:.3f}"
         )
+
 
 
 def save_report(

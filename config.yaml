@@ -341,9 +341,24 @@ tasks:
       enabled: false
       n_trials: 150
       random_state: 42
-      
+
+      # true = Optuna also chooses the options below, then the chosen model's hyperparameters;
+      # false = only the hyperparameters of `selected_model`, with the preprocessing set above
+      search_options: true
+      options:
+        tasks.classification.models.selected_model: ["xgboost", "hist_gradient_boosting", "random_forest", "gradient_boosting", "logistic_regression"]
+        preprocessing.scaler: ["robust", "standard"]
+        preprocessing.encoder: ["target", "count"]
+        preprocessing.numeric_imputation.selected_imputer: ["simple_imputer", "iterative"]
+        tasks.classification.anomaly.enabled: [false, true]
+        tasks.classification.outlier_removal.enabled: [false, true]
+        tasks.classification.feature_selection.enabled: [true, false]
+
       # Keys are Pipeline parameter names. Types: int / float (low, high, log) or categorical (choices).
       search_spaces:
+        logistic_regression:
+          model__C: {type: float, low: 0.001, high: 100.0, log: true}
+
         decision_tree:
           model__max_depth: {type: int, low: 1, high: 20}
           model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
@@ -451,7 +466,18 @@ tasks:
       enabled: false
 
     tuning:
-      enabled: false
+      enabled: true
+      # true = Optuna also chooses the options below, then the chosen model's hyperparameters;
+      # false = only the hyperparameters of `selected_model`, with the preprocessing set above
+      search_options: true
+      options:
+        tasks.regression.models.selected_model: ["hist_gradient_boosting", "xgboost", "random_forest", "ridge"]
+        tasks.regression.models.log_target: [true, false]
+        preprocessing.scaler: ["robust", "standard"]
+        preprocessing.encoder: ["target", "count"]
+        preprocessing.numeric_imputation.selected_imputer: ["simple_imputer", "iterative"]
+        tasks.regression.anomaly.enabled: [false, true]
+        tasks.regression.outlier_removal.enabled: [false, true]
       n_trials: 150
       random_state: 42
 

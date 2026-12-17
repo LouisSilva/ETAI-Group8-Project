@@ -132,3 +132,18 @@ def build_pipeline(
 
     steps.append(("model", model))
     return Pipeline(steps, memory=memory)
+
+
+
+def build_task_pipeline(config: dict, task: str, memory=None) -> Pipeline:
+    """`build_pipeline` with every setting read from the full config, for `task` (classification / regression)."""
+    task_config = config["tasks"][task]
+    return build_pipeline(
+        config["preprocessing"],
+        task_config["models"],
+        selection_config=task_config.get("feature_selection"),
+        anomaly_config=task_config.get("anomaly"),
+        outlier_config=task_config.get("outlier_removal"),
+        memory=memory,
+        task=task,
+    )
