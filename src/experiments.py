@@ -10,7 +10,7 @@ from sklearn.pipeline import Pipeline
 
 from .model import build_pipeline
 from .evaluation import build_scorers, cross_validate_pipeline
-from .tuning import tune_pipeline, nested_cross_validate
+from .tuning import PipelineSearch, tune_pipeline, nested_cross_validate
 from .reports import ClassificationReport, RegressionReport
 from .sklearn_extensions import CalendarHorizonSplit
 
@@ -110,43 +110,30 @@ def run_classification_experiment(
         oof_true = None
         oof_proba = None
 
+        report_config = config
         if tuning_config.get("enabled", False):
-            selected_model = model_config["selected_model"]
-            search_space = dict(tuning_config["search_spaces"].get(selected_model, {}))
-            if not search_space:
-                raise ValueError(f"Tuning is enabled, but the selected model '{selected_model!r}' has no search spaces defined in config.yaml.")
-
-            if selection_config.get("enabled", False):
-                search_space.update(selection_config.get("search_spaces", {}))
-
-            # With outlier removal, the model is wrapped: model__max_depth -> model__estimator__max_depth
-            if outlier_config.get("enabled", False):
-                search_space = {
-                    (name.replace("model__", "model__estimator__", 1) if name.startswith("model__") else name): spec
-                    for name, spec in search_space.items()
-                }
+            # Optuna chooses the pipeline options, the model and its hyperparameters (see PipelineSearch)
+            search = PipelineSearch(config, "classification", memory=cache_dir)
 
             nested_scores, probabilities = nested_cross_validate(
-                pipeline,
+                search,
                 X_dev,
                 y_clf_dev,
                 outer_cv,
                 inner_cv,
                 scorers,
                 selection_metric,
-                search_space,
                 tuning_config["n_trials"],
                 tuning_config["random_state"],
                 n_jobs=n_jobs
             )
 
-            pipeline, study = tune_pipeline(
-                pipeline,
+            pipeline, study, report_config = tune_pipeline(
+                search,
                 X_dev,
                 y_clf_dev,
                 inner_cv,
                 scorers[selection_metric],
-                search_space,
                 tuning_config["n_trials"],
                 tuning_config["random_state"],
                 n_jobs=n_jobs
@@ -162,7 +149,7 @@ def run_classification_experiment(
         total_features = None
         selected_min_votes = None
 
-        if selection_config.get("enabled", False):
+        if "select" in pipeline.named_steps:   # tuning may have switched feature selection on or off
             feature_names = pipeline.named_steps["prep"].get_feature_names_out()
             if "anomaly" in pipeline.named_steps:   # the anomaly step appends one column (anomaly_score)
                 feature_names = pipeline.named_steps["anomaly"].get_feature_names_out(feature_names)
@@ -173,7 +160,7 @@ def run_classification_experiment(
 
         report = ClassificationReport(
             run_id=run_id,
-            config=config,
+            config=report_config,   # with tuning: the options of the best trial
             baseline_score=floor_scores["validation"].mean(),
             untuned_scores=untuned_scores,
             development_rows=len(X_dev),
@@ -264,34 +251,23 @@ def run_regression_experiment(
 
         study = None
         nested_scores = None
+        report_config = config
         if tuning_config.get("enabled", False):
-            search_space = dict(tuning_config.get("search_spaces", {}).get(model_config["selected_model"], {}))
-            if not search_space:
-                raise ValueError(f"Regression tuning is enabled, but '{model_config['selected_model']}' has no search space in config.yaml.")
-
-            # The model may be wrapped: log target -> model__regressor__x, outlier removal -> model__estimator__x
-            prefix = "model__"
-            if outlier_config.get("enabled", False):
-                prefix += "estimator__"
-            if model_config.get("log_target", False):
-                prefix += "regressor__"
-            search_space = {
-                (name.replace("model__", prefix, 1) if name.startswith("model__") else name): spec
-                for name, spec in search_space.items()
-            }
+            # Optuna chooses the pipeline options, the model and its hyperparameters (see PipelineSearch)
+            search = PipelineSearch(config, "regression", memory=cache_dir)
 
             nested_scores, oof_predictions = nested_cross_validate(
-                pipeline, X_dev, y_reg_dev, outer_cv, inner_cv, scorers, selection_metric,
-                search_space, tuning_config["n_trials"], tuning_config["random_state"], n_jobs=n_jobs,
+                search, X_dev, y_reg_dev, outer_cv, inner_cv, scorers, selection_metric,
+                tuning_config["n_trials"], tuning_config["random_state"], n_jobs=n_jobs,
             )
-            pipeline, study = tune_pipeline(
-                pipeline, X_dev, y_reg_dev, inner_cv, scorers[selection_metric],
-                search_space, tuning_config["n_trials"], tuning_config["random_state"], n_jobs=n_jobs,
+            pipeline, study, report_config = tune_pipeline(
+                search, X_dev, y_reg_dev, inner_cv, scorers[selection_metric],
+                tuning_config["n_trials"], tuning_config["random_state"], n_jobs=n_jobs,
             )
 
         report = RegressionReport(
             run_id=run_id,
-            config=config,
+            config=report_config,   # with tuning: the options of the best trial
             baseline_score=floor_scores["validation"].mean(),
             untuned_scores=untuned_scores,
             development_rows=len(X_dev),

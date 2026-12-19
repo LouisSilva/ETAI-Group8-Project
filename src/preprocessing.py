@@ -10,7 +10,8 @@ from sklearn.impute import SimpleImputer, IterativeImputer, KNNImputer
 from sklearn.pipeline import Pipeline
 from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, TargetEncoder, StandardScaler, MinMaxScaler, RobustScaler
-from category_encoders import CountEncoder
+
+from .sklearn_extensions import NamedCountEncoder
 
 
 def split_features_target(df: pd.DataFrame, config: dict) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
@@ -82,10 +83,15 @@ _SCALERS: dict[str, Any] = {
     "robust": RobustScaler
 }
 
+def _onehot_name(column, category) -> str:
+    """'warehouse=A': the separator lets src/explain.py find the column a one-hot feature comes from."""
+    return f"{column}={category}"
+
+
 _ENCODERS: dict[str, Any] = {
-    "onehot": lambda seed: OneHotEncoder(handle_unknown="ignore", sparse_output=False),
+    "onehot": lambda seed: OneHotEncoder(handle_unknown="ignore", sparse_output=False, feature_name_combiner=_onehot_name),
     "ordinal": lambda seed: OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1),
-    "count": lambda seed: CountEncoder(handle_unknown=0, handle_missing=0),
+    "count": lambda seed: NamedCountEncoder(handle_unknown=0, handle_missing=0),
     # Cross-fitting folds: stratified for a binary target, plain for a continuous one (regression)
     "target": lambda seed, target_type="binary": TargetEncoder(
         target_type=target_type,

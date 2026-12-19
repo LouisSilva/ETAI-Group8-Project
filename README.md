@@ -197,7 +197,8 @@ python main.py client --input examples/new_customer.json
 
 What-if analysis: `--set COLUMN=VALUE` (repeatable) overrides any column, history included. Use
 it also when the customer bought after the end of `train.csv` (the output warns when this may be
-the case):
+the case). Changing a purchase count or the days since the last purchase updates the related counts and
+spends, and two values that contradict each other are refused:
 
 ```cmd
 python main.py client --customer 519184 --payable 286.37 --date 2025-03-10 --set purchase_count_365d=1
@@ -231,11 +232,40 @@ python main.py app
 
 It opens in the browser at http://localhost:8501; press Ctrl+C in the terminal to stop it.
 
+## Explainability Notebook
+
+`notebooks/Explainability.ipynb` explains both models (SHAP globally and per customer, with LIME as a
+cross-check) and checks the decisions the client interface builds on them on the held-out purchases:
+probability calibration, spend-range coverage, a segment back-test, the threshold against campaign value,
+and the incentive assumptions. It ends with the business discussion. Its helpers are in `src/analysis.py`.
+
+It reads the saved models, so train both first:
+
+```cmd
+python main.py train classification
+python main.py train regression
+```
+
+Then open the notebook in your notebook application (kernel `Python (ETAI Group Project)`, see the
+setup above) and run all cells, or run it from the terminal (a few minutes):
+
+```cmd
+cd notebooks
+uv run --with nbconvert jupyter nbconvert --to notebook --execute --inplace Explainability.ipynb
+```
+
+(without uv: `pip install nbconvert`, then the same command without `uv run --with nbconvert`).
+
+After retraining, rerun it and update its **What this means** cells, which quote the numbers of the
+models they were written for.
+
 ## Tests
 
-`tests/test_history.py` checks that the client rebuilds a customer's history the same way the
-dataset does: every `train.csv` purchase is rebuilt from the customer's earlier purchases and
-compared with its recorded values.
+`tests/test_analysis.py` checks the explainability helpers (LIME directions, calibration bins,
+coverage, segment back-test, seeded refits). `tests/test_explain.py` checks that the reasons name the
+right column and value for every encoder and kind of model. `tests/test_history.py` checks that the client
+rebuilds a customer's history the same way the dataset does: every `train.csv` purchase is rebuilt
+from the customer's earlier purchases and compared with its recorded values.
 
 ```cmd
 python -m pytest

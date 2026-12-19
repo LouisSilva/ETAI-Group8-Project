@@ -136,3 +136,48 @@ def acf_bars(acf_values, n_rows: int, title: str, highlight: tuple = ()) -> go.F
         fig.add_hline(y=y, line_dash="dash", line_color="#5f6368")
     fig.update_layout(title=title, xaxis_title="lag (months)", yaxis_title="autocorrelation", height=350)
     return fig
+
+
+# ----- Explainability and open-ended analysis (notebooks/Explainability.ipynb) ----- #
+
+def attribution_pairs(attributions: pd.DataFrame, title: str) -> go.Figure:
+    """Side-by-side horizontal bars of two attribution methods (columns, e.g. SHAP and LIME) per feature (index)."""
+    fig = go.Figure([go.Bar(y=attributions.index, x=attributions[method], name=method, orientation="h")
+                     for method in attributions.columns])
+    fig.update_layout(title=title, barmode="group", xaxis_title="share of the row's total |attribution| (signed)",
+                      yaxis=dict(autorange="reversed"), height=max(300, 45 * len(attributions)))
+    return fig
+
+
+def reliability_curve(table: pd.DataFrame, title: str) -> go.Figure:
+    """Mean predicted probability against the observed rate per bin (calibration_table), with the diagonal."""
+    fig = go.Figure([
+        go.Scatter(x=[0, 1], y=[0, 1], mode="lines", name="perfect calibration", line=dict(dash="dash", color="grey")),
+        go.Scatter(x=table["mean_predicted"], y=table["observed_rate"], mode="lines+markers", name="model",
+                   text=[f"{n} purchases" for n in table["rows"]]),
+    ])
+    fig.update_layout(title=title, xaxis_title="mean predicted P(return)", yaxis_title="observed return rate",
+                      xaxis_range=[0, 1], yaxis_range=[0, 1], height=450, width=520)
+    return fig
+
+
+def threshold_curves(sweep: pd.DataFrame, title: str, marks: dict[str, float] | None = None) -> go.Figure:
+    """F1 (left axis) and the campaign's expected gain (right axis) per decision threshold, with marked thresholds."""
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    fig.add_trace(go.Scatter(x=sweep.index, y=sweep["f1"], name="F1 (will return)"), secondary_y=False)
+    fig.add_trace(go.Scatter(x=sweep.index, y=sweep["campaign_gain"], name="campaign expected gain (EUR)"),
+                  secondary_y=True)
+    for label, threshold in (marks or {}).items():
+        fig.add_vline(x=threshold, line_dash="dot", annotation_text=label, annotation_position="top")
+    fig.update_layout(title=title, xaxis_title="decision threshold on P(return)", height=420)
+    fig.update_yaxes(title_text="F1", secondary_y=False)
+    fig.update_yaxes(title_text="EUR", secondary_y=True)
+    return fig
+
+
+def value_heatmap(matrix: pd.DataFrame, title: str, value_format: str = ".0%", colour_scale: str = "Blues") -> go.Figure:
+    """Heatmap of a grid of values (e.g. incentive cost x uplift), each value printed."""
+    fig = px.imshow(matrix, text_auto=value_format, color_continuous_scale=colour_scale, aspect="auto", title=title,
+                    x=[str(c) for c in matrix.columns], y=[str(i) for i in matrix.index])
+    fig.update_layout(xaxis_title=matrix.columns.name, yaxis_title=matrix.index.name, height=380)
+    return fig

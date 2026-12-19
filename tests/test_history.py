@@ -10,7 +10,8 @@ import pandas as pd
 import pytest
 
 from src.config import load_yaml_config
-from src.history import CustomerHistory, HISTORY_COLUMNS, first_purchase_history, roll_forward
+from src.history import CustomerHistory, HISTORY_COLUMNS, first_purchase_history, matching_history, roll_forward
+from src.predict import prepare_features
 
 # Minimum share of rebuilt values equal to train.csv. Cumulative columns miss only where train.csv skips
 # a purchase (~1% of rows); the long windows also miss purchases made before train.csv starts (2015).
@@ -73,3 +74,33 @@ def test_overrides_replace_history(history):
     assert row["days_since_previous_purchase"].iat[0] == 7
     with pytest.raises(ValueError):
         history.build_row("2025-03-01", {"total_amount_payable": 100.0}, overrides={"not_a_column": 1})
+
+
+@pytest.mark.parametrize("overrides", [{"purchase_count_90d": 25}, {"purchase_count_365d": 1}, {"purchase_count_365d": 900},
+                                       {"days_since_previous_purchase": 200}, {"purchase_count_30d": 0}])
+def test_what_if_values_survive_the_cleaning(history, overrides):
+    """A what-if updates the related counts and spends, so the consistency rules do not empty any of them."""
+    customer = max(history.by_customer, key=lambda c: len(history.purchases(c)))
+    date = history.purchases(customer)["purchase_date"].iloc[-1] + pd.Timedelta(days=20)
+    row, warnings = history.build_row(date, {"total_amount_payable": 100.0}, customer, overrides)
+    cleaned, _ = prepare_features(row, history.config)
+    for column, value in overrides.items():
+        assert cleaned[column].iat[0] == value
+    assert cleaned[HISTORY_COLUMNS].notna().all(axis=None)
+    assert any("updated too" in w for w in warnings)
+
+
+@pytest.mark.parametrize("overrides", [{"purchase_count_90d": 30, "purchase_count_365d": 4},
+                                       {"days_since_previous_purchase": 200, "purchase_count_90d": 3},
+                                       {"days_since_previous_purchase": 10, "purchase_count_30d": 0}])
+def test_contradictory_what_if_is_refused(history, overrides):
+    customer = max(history.by_customer, key=lambda c: len(history.purchases(c)))
+    date = history.purchases(customer)["purchase_date"].iloc[-1] + pd.Timedelta(days=20)
+    with pytest.raises(ValueError, match="contradict each other"):
+        history.build_row(date, {"total_amount_payable": 100.0}, customer, overrides)
+
+
+def test_no_what_if_changes_nothing(history):
+    values = roll_forward(next(iter(history.by_customer.values())), pd.Timestamp("2026-01-01"))
+    assert matching_history(values, values, set()) == {}
+    assert matching_history(values, values, {"purchase_frequency"}) == {}

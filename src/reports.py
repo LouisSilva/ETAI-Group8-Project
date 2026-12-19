@@ -130,7 +130,7 @@ class ClassificationReport:
         )
 
         feature_selection_text = (
-            f"VoteSelector, min_votes={self.f_selection_cfg.get('min_votes', 2)}"
+            f"VoteSelector, min_votes={self.selected_min_votes or self.f_selection_cfg.get('min_votes', 2)}"
             if self.f_selection_cfg.get("enabled", False) 
             else "DISABLED"
         )

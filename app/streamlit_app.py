@@ -21,8 +21,9 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
-from src.client import Client, ModelsNotFoundError, _reason_text
+from src.client import NO_REASONS, Client, ModelsNotFoundError, reason_label, reason_text
 from src.config import load_yaml_config
+from src.history import matching_history
 
 st.set_page_config(page_title="Will they return? | Everything & Then Some", layout="wide")
 
@@ -42,10 +43,10 @@ def euro(value: float) -> str:
     return f"EUR {value:,.0f}"
 
 
-def reasons_chart(reasons: list[dict], target: str):
+def reasons_chart(reasons: list[dict]):
     """Horizontal bars: the SHAP contribution of each reason (blue raises, grey lowers)."""
     fig, ax = plt.subplots(figsize=(6, 0.55 * len(reasons) + 0.6))
-    labels = [_reason_text(r, target).split(" raises")[0].split(" lowers")[0] for r in reasons][::-1]
+    labels = [reason_label(r) for r in reasons][::-1]
     values = [r["shap"] for r in reasons][::-1]
     ax.barh(labels, values, color=["#2f6fde" if v > 0 else "#9aa0a6" for v in values])
     ax.axvline(0, color="#5f6368", linewidth=0.8)
@@ -55,6 +56,18 @@ def reasons_chart(reasons: list[dict], target: str):
         ax.spines[side].set_visible(False)
     fig.tight_layout()
     return fig
+
+
+def show_reasons(reasons: list[dict], target: str):
+    """The chart and the sentences behind one prediction."""
+    if not reasons:
+        st.write(NO_REASONS)
+        return
+    fig = reasons_chart(reasons)
+    st.pyplot(fig)
+    plt.close(fig)              # the app re-runs on every click: open figures would pile up in memory
+    for r in reasons:
+        st.write("- " + reason_text(r, target))
 
 
 st.title("Will they return, and how much will they spend?")
@@ -96,14 +109,22 @@ with tab_single:
         overrides = {}
         with st.expander("What-if: change the customer's recent activity"):
             built = history.history_features(customer_id, pd.Timestamp(purchase_date))
-            if customer_id is not None:
-                days = st.slider("Days since previous purchase", 0, 730, int(built["days_since_previous_purchase"]))
-                count_90 = st.slider("Purchases in the last 90 days", 0, 30, int(built["purchase_count_90d"]))
-                count_365 = st.slider("Purchases in the last 365 days", 0, 100, int(built["purchase_count_365d"]))
-                for col, value in [("days_since_previous_purchase", days), ("purchase_count_90d", count_90), ("purchase_count_365d", count_365)]:
-                    if value != built[col]:
+            if customer_id is not None and pd.notna(built["days_since_previous_purchase"]):
+                shown = dict(built)             # a slider starts where the ones above it leave the history
+                for col, label, top in [("days_since_previous_purchase", "Days since previous purchase", 730),
+                                        ("purchase_count_90d", "Purchases in the last 90 days", 30),
+                                        ("purchase_count_365d", "Purchases in the last 365 days", 100)]:
+                    default = int(shown[col])
+                    value = st.slider(label, 0, max(top, default), default)
+                    if value != default:
                         overrides[col] = value
+                        try:
+                            shown.update(matching_history(built, {**built, **overrides}, set(overrides)))
+                        except ValueError:
+                            pass                # two values that contradict each other: reported with the result
                 st.caption("Defaults are computed from train.csv. Moving a slider re-scores the purchase.")
+            elif customer_id is not None:
+                st.caption("This customer has no known purchase before this date, so there is no history to change.")
             else:
                 st.caption("A new customer has no history to change; try another basket amount or date.")
 
@@ -134,16 +155,10 @@ with tab_single:
         r1, r2 = st.columns(2)
         with r1:
             st.markdown("**Why: return**")
-            if result.reasons_return:
-                st.pyplot(reasons_chart(result.reasons_return, "return"))
-                for r in result.reasons_return:
-                    st.write("- " + _reason_text(r, "return"))
+            show_reasons(result.reasons_return, "return")
         with r2:
             st.markdown("**Why: spend**")
-            if result.reasons_spend:
-                st.pyplot(reasons_chart(result.reasons_spend, "spend"))
-                for r in result.reasons_spend:
-                    st.write("- " + _reason_text(r, "spend"))
+            show_reasons(result.reasons_spend, "spend")
         for warning in result.warnings:
             st.warning(warning)
 

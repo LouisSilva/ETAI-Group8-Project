@@ -17,6 +17,7 @@ import pandas as pd
 
 from .data import load_data, join_clients
 from .cleaning import clean_dataset
+from .explain import readable
 
 # History columns computed from the customer's past purchases (cleaned names)
 HISTORY_COLUMNS = [
@@ -134,7 +135,7 @@ class CustomerHistory:
                                 "only the purchases before it are used.")
             elif gap > self.config.get("client", {}).get("history_warning_days", 120):
                 warnings.append(f"History is known up to {reference['purchase_date'].date()} ({gap} days before this purchase). "
-                                "If the customer bought since, set days_since_previous_purchase and the purchase counts with --set.")
+                                "If the customer bought since, change their recent activity (the what-if sliders in the app, --set in the terminal).")
 
         row = {"ID": row_id, "customer_id": customer_id if customer_id is not None else np.nan,
                "purchase_date": date.strftime(self.config["cleaning"]["date_format"]), "random_noise": 0.0}
@@ -145,10 +146,18 @@ class CustomerHistory:
             if row.get(col) is not None and col in self.train and row[col] not in set(self.train[col].dropna()):
                 warnings.append(f"{col} = '{self.to_display(col, row[col])}' never appears in train.csv: the model treats it as unseen.")
 
+        before = dict(row)
         for col, value in (overrides or {}).items():
             if col not in row and col not in self.raw_name and col not in self.rename.values():
                 raise ValueError(f"Unknown column in overrides: {col!r}")
             row[col] = self.to_raw(col, value)
+        adjusted = matching_history(before, row, set(overrides or {}))
+        if adjusted:
+            row.update(adjusted)
+            shown = [f"{readable(c)} = {v}" for c, v in adjusted.items() if not c.endswith("spend") and not c.startswith("spend")]
+            if shown:
+                warnings.append("To match what you changed, these were updated too, with the spend that goes with them: "
+                                + "; ".join(shown) + ".")
 
         raw = pd.DataFrame([{self.raw_name.get(c, c): v for c, v in row.items()}])
         return raw.reindex(columns=self.raw_columns), warnings
@@ -214,6 +223,64 @@ def first_purchase_history() -> dict:
     for days in WINDOWS_DAYS:
         out[f"purchase_count_{days}d"], out[f"spend_{days}d"] = 0, 0.0
     return out
+
+
+def matching_history(before: dict, after: dict, changed: set[str]) -> dict:
+    """
+    The history columns to update after a what-if that changed the columns `changed` (history `before` and
+    `after` it), so the history still describes a possible customer: no purchase in a window shorter than the
+    gap since the last one, at least one in a longer window, and no more purchases in a window than in a longer
+    one. Without this, the cleaning rules would see a contradiction and empty the changed value. Spends follow
+    the counts at the window's average purchase value. Columns in `changed` are never touched: if two of them
+    contradict each other, a ValueError says which.
+    """
+    gap_column = "days_since_previous_purchase"
+    windows = {f"purchase_count_{days}d": days for days in WINDOWS_DAYS}
+    counts = [*windows, "prior_purchase_count"]
+    spends = [f"spend_{days}d" for days in WINDOWS_DAYS] + ["prior_total_spend"]
+    if not changed & {gap_column, *counts}:
+        return {}
+    new = {c: after[c] for c in [gap_column] + counts + spends}
+    if any(pd.isna(v) for v in new.values()):      # e.g. a new customer: no gap to keep consistent
+        return {}
+
+    def contradiction(first: str, second: str) -> ValueError:
+        return ValueError(f"These two values contradict each other: {readable(first)} = {after[first]:g} and "
+                          f"{readable(second)} = {after[second]:g}.")
+
+    fixed = [c for c in counts if c in changed]
+    for short, long in zip(fixed, fixed[1:]):
+        if new[short] > new[long]:
+            raise contradiction(short, long)
+
+    # The gap: at most the window that has a purchase, longer than the window that has none
+    for count in [c for c in reversed(fixed) if c in windows]:
+        possible = new[gap_column] <= windows[count] if new[count] > 0 else new[gap_column] > windows[count]
+        if not possible and gap_column in changed:
+            raise contradiction(gap_column, count)
+        if not possible:
+            new[gap_column] = windows[count] if new[count] > 0 else windows[count] + 1
+    if new[gap_column] != before[gap_column]:
+        for count, days in windows.items():
+            if count not in changed:
+                new[count] = max(new[count], 1) if new[gap_column] <= days else 0
+
+    for i, count in enumerate(counts):
+        if count in changed:
+            for j, other in enumerate(counts):
+                if other not in changed:
+                    new[other] = min(new[other], new[count]) if j < i else max(new[other], new[count])
+
+    mean = after["prior_mean_purchase_value"]
+    mean = 0.0 if pd.isna(mean) else float(mean)
+    floor = 0.0     # a window's spend is at least that of the shorter window inside it
+    for count, spend in zip(counts, spends):
+        if spend not in changed:
+            if new[count] != before[count]:
+                new[spend] = new[count] * (before[spend] / before[count] if before[count] else mean)
+            new[spend] = float(max(new[spend], floor))
+        floor = new[spend]
+    return {c: round(v, 2) if c in spends else int(v) for c, v in new.items() if c not in changed and v != after[c]}
 
 
 def _add_value(count: float, mean: float, std: float, value: float) -> tuple[float, float, float]:
