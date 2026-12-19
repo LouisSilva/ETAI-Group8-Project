@@ -269,13 +269,14 @@ tasks:
     selection_metric: "f1"
 
     models:
-      selected_model: "dummy_classifier"
+      selected_model: "xgboost"
 
       dummy_classifier:
         strategy: "prior"
 
       logistic_regression:
-        max_iter: 2000
+        max_iter: 10000
+        tol: 0.001
 
       decision_tree:
         max_depth: 15
@@ -290,7 +291,7 @@ tasks:
         n_estimators: 200
         n_components: 10
         random_state: 42
-        n_jobs: -1
+        n_jobs: 1
       
       adaboost:
         max_depth: 1
@@ -305,10 +306,24 @@ tasks:
         random_state: 42
         class_weight: "balanced"
 
+      # Optimized parameters
       xgboost:
-        n_estimators: 300
-        learning_rate: 0.05
+        n_estimators: 50
+        learning_rate: 0.13655185748364493
         max_depth: 4
+        min_child_weight: 45.752654207968426
+        subsample: 0.6931647874210543
+        colsample_bytree: 0.714206030307951
+        reg_lambda: 0.26539378051293755
+        reg_alpha: 5.498043668043458
+        gamma: 1.895317542491458
+        colsample_bylevel: 0.8057280082887055
+        colsample_bynode: 0.9812588080609177
+        max_bin: 380
+        grow_policy: 'depthwise'
+        sampling_method: 'gradient_based'
+        max_delta_step: 5
+        scale_pos_weight: 1.5429704831342048
         random_state: 42
         n_jobs: -1
 
@@ -330,7 +345,7 @@ tasks:
       min_samples: 10
 
     feature_selection:
-      enabled: false
+      enabled: true
       min_votes: 2
       lasso_C: 0.01
       random_state: 42
@@ -338,7 +353,7 @@ tasks:
         select__min_votes: {type: int, low: 1, high: 3}
 
     tuning:
-      enabled: false
+      enabled: true
       n_trials: 150
       random_state: 42
 
@@ -346,7 +361,7 @@ tasks:
       # false = only the hyperparameters of `selected_model`, with the preprocessing set above
       search_options: true
       options:
-        tasks.classification.models.selected_model: ["xgboost", "hist_gradient_boosting", "random_forest", "gradient_boosting", "logistic_regression"]
+        tasks.classification.models.selected_model: ["xgboost", "hist_gradient_boosting", "oblique_random_forest", "gradient_boosting", "logistic_regression"]
         preprocessing.scaler: ["robust", "standard"]
         preprocessing.encoder: ["target", "count"]
         preprocessing.numeric_imputation.selected_imputer: ["simple_imputer", "iterative"]
@@ -463,7 +478,14 @@ tasks:
       min_samples: 10
 
     feature_selection:
-      enabled: false
+      enabled: true
+      min_votes: 2
+      lasso_alpha: 0.01
+      random_state: 42
+
+      search_spaces:
+        select__min_votes: {type: int, low: 1, high: 3}
+        # select__lasso_alpha: {type: float, low: 0.001, high: 1.0, log: true}
 
     tuning:
       enabled: true
@@ -478,6 +500,7 @@ tasks:
         preprocessing.numeric_imputation.selected_imputer: ["simple_imputer", "iterative"]
         tasks.regression.anomaly.enabled: [false, true]
         tasks.regression.outlier_removal.enabled: [false, true]
+        tasks.regression.feature_selection.enabled: [false, true]
       n_trials: 150
       random_state: 42
 

@@ -74,12 +74,18 @@ class CustomerHistory:
         return value
 
     # ----- Lookups ----- #
-    def purchases(self, customer_id) -> pd.DataFrame:
-        """The customer's known purchases in train.csv, oldest first (empty if none)."""
-        return self.by_customer.get(customer_id, self.train.iloc[0:0])
+    def purchases(self, customer_id, as_of=None) -> pd.DataFrame:
+        """Returns all known purchases for a specific customer, or only those strictly before the specified date."""
+        rows = self.by_customer.get(customer_id, self.train.iloc[:0])
 
-    def is_returning(self, customer_id) -> bool:
-        return customer_id is not None and len(self.purchases(customer_id)) > 0
+        if as_of is None:
+            return rows
+
+        date = pd.Timestamp(as_of).normalize()
+        return rows.loc[rows["purchase_date"] < date]
+
+    def is_returning(self, customer_id, as_of=None) -> bool:
+        return customer_id is not None and not self.purchases(customer_id, as_of).empty
 
     # ----- History of a new purchase ----- #
     def history_features(self, customer_id, purchase_date: pd.Timestamp) -> dict:
@@ -88,10 +94,12 @@ class CustomerHistory:
         purchases in train.csv before that date. A customer without earlier purchases gets the values
         of a first purchase.
         """
-        past = self.purchases(customer_id)
-        past = past[past["purchase_date"] < purchase_date] if len(past) else past
-        if len(past) == 0:
+        purchase_date = pd.Timestamp(purchase_date).normalize()
+        past = self.purchases(customer_id, as_of=purchase_date)
+
+        if past.empty:
             return first_purchase_history()
+
         return roll_forward(past, purchase_date)
 
     def customer_track_record(self, customer_id, purchase_date: pd.Timestamp) -> float:
@@ -106,8 +114,14 @@ class CustomerHistory:
         return float(labels.mean()) if len(labels) else np.nan
 
     # ----- The new purchase row ----- #
-    def build_row(self, purchase_date, basket: dict, customer_id=None, overrides: dict | None = None,
-                  row_id: int = 0) -> tuple[pd.DataFrame, list[str]]:
+    def build_row(
+        self, 
+        purchase_date, 
+        basket: dict, 
+        customer_id=None, 
+        overrides: dict | None = None,
+        row_id: int = 0
+    ) -> tuple[pd.DataFrame, list[str]]:
         """
         One purchase in the raw train.csv schema, ready for `predict`, and the warnings about it.
 
@@ -118,16 +132,21 @@ class CustomerHistory:
         replaces any column afterwards, history columns included.
         """
         warnings = []
-        date = pd.Timestamp(purchase_date)
-        past = self.purchases(customer_id)
-        reference = past.iloc[-1] if len(past) else None
+        date = pd.Timestamp(purchase_date).normalize()
 
-        if customer_id is not None and len(past) == 0:
+        # All purchases available at prediction time
+        available = self.train.loc[self.train["purchase_date"] < date]
+
+        # This customer's purchases available at prediction time
+        past = self.purchases(customer_id, as_of=date)
+        reference = None if past.empty else past.iloc[-1]
+
+        if customer_id is not None and past.empty:
             if customer_id in self.known_ids:
-                warnings.append(f"Customer {customer_id} has no purchases in train.csv: treated as a new customer "
-                                "(their clientes.csv details are used).")
+                warnings.append(f"Customer {customer_id} has no purchases in train.csv before {date.date()}: treated as a new customer (their clientes.csv details are used).")
             else:
                 warnings.append(f"Customer {customer_id} is unknown in train.csv and clientes.csv: treated as a new customer.")
+
         if reference is not None:
             gap = (date - reference["purchase_date"]).days
             if gap < 0:
@@ -140,10 +159,10 @@ class CustomerHistory:
         row = {"ID": row_id, "customer_id": customer_id if customer_id is not None else np.nan,
                "purchase_date": date.strftime(self.config["cleaning"]["date_format"]), "random_noise": 0.0}
         row.update(self.history_features(customer_id, date))
-        row.update(self._basket(basket, reference))
+        row.update(self._basket(basket, reference, available))
 
         for col in CATEGORICAL_COLUMNS:
-            if row.get(col) is not None and col in self.train and row[col] not in set(self.train[col].dropna()):
+            if pd.notna(row.get(col)) and row[col] not in set(available[col].dropna()):
                 warnings.append(f"{col} = '{self.to_display(col, row[col])}' never appears in train.csv: the model treats it as unseen.")
 
         before = dict(row)
@@ -151,6 +170,7 @@ class CustomerHistory:
             if col not in row and col not in self.raw_name and col not in self.rename.values():
                 raise ValueError(f"Unknown column in overrides: {col!r}")
             row[col] = self.to_raw(col, value)
+
         adjusted = matching_history(before, row, set(overrides or {}))
         if adjusted:
             row.update(adjusted)
@@ -162,7 +182,12 @@ class CustomerHistory:
         raw = pd.DataFrame([{self.raw_name.get(c, c): v for c, v in row.items()}])
         return raw.reindex(columns=self.raw_columns), warnings
 
-    def _basket(self, basket: dict, reference: pd.Series | None) -> dict:
+    def _basket(
+        self, 
+        basket: dict, 
+        reference: pd.Series | None,
+        available: pd.DataFrame
+    ) -> dict:
         """The purchase's own columns: given values first, the rest from the reference basket."""
         basket = dict(basket)
         if "total_amount_payable" not in basket:
@@ -175,10 +200,10 @@ class CustomerHistory:
             counts = {c: reference.get(c) for c in COUNT_COLUMNS}
             categories = {c: reference.get(c) for c in CATEGORICAL_COLUMNS}
         else:
-            positive = self.train[self.train["total_amount_payable"] > 0]
+            positive = available[available["total_amount_payable"] > 0]
             ratios = {c: (positive[c] / positive["total_amount_payable"]).median() for c in AMOUNT_COLUMNS}
-            counts = {c: self.train[c].median() for c in COUNT_COLUMNS}
-            categories = {c: self.train[c].mode().iat[0] for c in CATEGORICAL_COLUMNS}
+            counts = {c: available[c].median() for c in COUNT_COLUMNS}
+            categories = {c: available[c].mode().get(0, np.nan) for c in CATEGORICAL_COLUMNS}
 
         out = {"total_amount_payable": payable}
         for c in AMOUNT_COLUMNS:
@@ -191,15 +216,24 @@ class CustomerHistory:
 
     # ----- Profile shown by the client interface ----- #
     def customer_profile(self, customer_id, as_of=None) -> dict:
-        """A summary of the customer's known purchases in train.csv."""
-        past = self.purchases(customer_id)
-        if len(past) == 0:
+        """A summary of the customer's purchases known before as_of in train.csv."""
+        past = self.purchases(customer_id, as_of=as_of)
+        if past.empty:
             return {"customer_id": customer_id, "known_purchases": 0}
-        as_of = pd.Timestamp(as_of) if as_of is not None else past["purchase_date"].max() + pd.Timedelta(days=1)
-        dates, amounts = past["purchase_date"], past["total_amount_payable"]
+        
+        as_of = (
+            pd.Timestamp(as_of).normalize() 
+            if as_of is not None 
+            else past["purchase_date"].max() + pd.Timedelta(days=1)
+        )
+
+        dates = past["purchase_date"]
+        amounts = past["total_amount_payable"]
+
         gaps = dates.diff().dt.days.dropna()
         months = dates.dt.month.value_counts()
         first = past.iloc[0]
+
         return {
             "customer_id": customer_id,
             "known_purchases": len(past),
@@ -238,8 +272,10 @@ def matching_history(before: dict, after: dict, changed: set[str]) -> dict:
     windows = {f"purchase_count_{days}d": days for days in WINDOWS_DAYS}
     counts = [*windows, "prior_purchase_count"]
     spends = [f"spend_{days}d" for days in WINDOWS_DAYS] + ["prior_total_spend"]
+
     if not changed & {gap_column, *counts}:
         return {}
+    
     new = {c: after[c] for c in [gap_column] + counts + spends}
     if any(pd.isna(v) for v in new.values()):      # e.g. a new customer: no gap to keep consistent
         return {}
@@ -260,6 +296,7 @@ def matching_history(before: dict, after: dict, changed: set[str]) -> dict:
             raise contradiction(gap_column, count)
         if not possible:
             new[gap_column] = windows[count] if new[count] > 0 else windows[count] + 1
+
     if new[gap_column] != before[gap_column]:
         for count, days in windows.items():
             if count not in changed:
@@ -280,6 +317,7 @@ def matching_history(before: dict, after: dict, changed: set[str]) -> dict:
                 new[spend] = new[count] * (before[spend] / before[count] if before[count] else mean)
             new[spend] = float(max(new[spend], floor))
         floor = new[spend]
+        
     return {c: round(v, 2) if c in spends else int(v) for c, v in new.items() if c not in changed and v != after[c]}
 
 

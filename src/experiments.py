@@ -11,14 +11,34 @@ from sklearn.pipeline import Pipeline
 from .model import build_pipeline
 from .evaluation import build_scorers, cross_validate_pipeline
 from .tuning import PipelineSearch, tune_pipeline, nested_cross_validate
-from .reports import ClassificationReport, RegressionReport
+from .reports import BaseReport, ClassificationReport, RegressionReport
 from .sklearn_extensions import CalendarHorizonSplit
+
+
+def feature_selection_details(
+    pipeline: Pipeline, 
+    X: pd.DataFrame, 
+    y: pd.Series
+) -> dict:
+    """Inspect features selected when fitted on the development data."""
+    if "select" not in pipeline.named_steps:
+        return {}
+
+    # Fit everything up to and including feature selection
+    features = clone(pipeline[:-1]).fit(X, y)
+    selector = features.named_steps["select"]
+
+    return {
+        "total_features": len(selector.get_support()),
+        "selected_features": features.get_feature_names_out().tolist(),
+        "selected_min_votes": selector.min_votes,
+    }
 
 
 @dataclass
 class ExperimentResult:
     selected_pipeline: Pipeline
-    report: ClassificationReport | RegressionReport
+    report: BaseReport
     oof_predictions: np.ndarray | None = None   # out-of-fold predictions of the reported CV (regression: spend range)
 
 
@@ -143,21 +163,6 @@ def run_classification_experiment(
             oof_true = y_clf_dev.iloc[valid]
             oof_proba = probabilities[valid]
 
-        # Fit on development data only to inspect selected feature names
-        pipeline.fit(X_dev, y_clf_dev)
-        selected_features = None
-        total_features = None
-        selected_min_votes = None
-
-        if "select" in pipeline.named_steps:   # tuning may have switched feature selection on or off
-            feature_names = pipeline.named_steps["prep"].get_feature_names_out()
-            if "anomaly" in pipeline.named_steps:   # the anomaly step appends one column (anomaly_score)
-                feature_names = pipeline.named_steps["anomaly"].get_feature_names_out(feature_names)
-            selector = pipeline.named_steps["select"]
-            selected_features = selector.get_feature_names_out(feature_names).tolist()
-            total_features = len(feature_names)
-            selected_min_votes = selector.min_votes
-
         report = ClassificationReport(
             run_id=run_id,
             config=report_config,   # with tuning: the options of the best trial
@@ -168,9 +173,7 @@ def run_classification_experiment(
             study=study,
             oof_true=oof_true,
             oof_proba=oof_proba,
-            total_features=total_features,
-            selected_features=selected_features,
-            selected_min_votes=selected_min_votes,
+            **feature_selection_details(pipeline, X_dev, y_clf_dev),
         )
 
         # Remove the cache location and fitted state before returning
@@ -260,6 +263,7 @@ def run_regression_experiment(
                 search, X_dev, y_reg_dev, outer_cv, inner_cv, scorers, selection_metric,
                 tuning_config["n_trials"], tuning_config["random_state"], n_jobs=n_jobs,
             )
+
             pipeline, study, report_config = tune_pipeline(
                 search, X_dev, y_reg_dev, inner_cv, scorers[selection_metric],
                 tuning_config["n_trials"], tuning_config["random_state"], n_jobs=n_jobs,
@@ -273,6 +277,7 @@ def run_regression_experiment(
             development_rows=len(X_dev),
             nested_scores=nested_scores,
             study=study,
+            **feature_selection_details(pipeline, X_dev, y_reg_dev)
         )
         selected_pipeline = clone(pipeline).set_params(memory=None)
 

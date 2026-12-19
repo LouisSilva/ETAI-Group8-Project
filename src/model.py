@@ -99,13 +99,13 @@ def build_pipeline(
     task: str = "classification"
 ) -> Pipeline:
     """
-    The estimator that is cross-validated, tuned and refit: preprocessing, feature selection
-    (if `selection_config["enabled"]`) and model as one Pipeline, so every learned step is
+    The estimator that is cross-validated, tuned and refit: preprocessing, feature selection,
+    (if `selection_config["enabled"]`), anomaly/outlier detection, and model as one Pipeline, so every learned step is
     re-fit on the training part of each fold. Step names address hyperparameters from outside
     (`model__max_depth`, `select__min_votes`). `memory` (a folder) caches the fitted
     preprocessing and selection steps: a fit on the same rows with the same settings is
     reused instead of repeated, so tuning the model doesn't refit them in every trial.
-    """ # TODO: Update this docstring
+    """
     steps = [("prep", build_preprocessor(preprocessing_config))]
 
     if anomaly_config and anomaly_config.get("enabled", False):
@@ -117,8 +117,10 @@ def build_pipeline(
 
     if selection_config and selection_config.get("enabled", False):
         steps.append(("select", VoteSelector(
+            task=task,
             min_votes=selection_config.get("min_votes", 2),
             lasso_C=selection_config.get("lasso_C", 0.01),
+            lasso_alpha=selection_config.get("lasso_alpha", 0.01),
             random_state=selection_config.get("random_state")
         )))
         

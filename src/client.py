@@ -91,8 +91,14 @@ class Client:
         self._explainers = None
 
     @classmethod
-    def from_pipelines(cls, config: dict, classifier, regressor, spend_log_error: list[float] | None = None,
-                       history: CustomerHistory | None = None) -> "Client":
+    def from_pipelines(
+        cls, 
+        config: dict, 
+        classifier, 
+        regressor,
+        spend_log_error: list[float] | None = None,
+        history: CustomerHistory | None = None
+    ) -> "Client":
         """
         A client over pipelines given in memory instead of the saved models, e.g. pipelines refitted on the
         development rows to back-test the client's decisions on held-out purchases (notebooks/Explainability.ipynb).
@@ -113,12 +119,14 @@ class Client:
             if not all(_is_tree(m) for m in (self.classifier, self.regressor)):
                 train = add_features(self.history.train, self.config["preprocessing"])
                 background, y_clf, y_reg = split_features_target(train, self.config)
-                returners = background[y_clf.eq(1) & y_reg.notna()]      # the rows the regressor learned from
+                returners = background[y_clf.eq(1) & y_reg.notna()]  # the rows the regressor learned from
+
             rows = self.settings.get("shap_background_rows", 200)
             self._explainers = (
                 Explainer(self.classifier, background[self.classifier.feature_names_in_] if background is not None else None, rows),
                 Explainer(self.regressor, returners[self.regressor.feature_names_in_] if returners is not None else None, rows),
             )
+
         return self._explainers
 
     # ----- Scoring ----- #
@@ -144,6 +152,7 @@ class Client:
             "will_return": will_return,
             "spend_if_return": spend,
         })
+
         if self.spend_log_error is not None:
             low, high = self.spend_log_error
             out["spend_low"] = np.clip((1 + spend) * np.exp(low) - 1, 0, None)
@@ -162,6 +171,7 @@ class Client:
             explain_return, explain_spend = self.explainers()
             out["reasons_return"] = [self._displayed(explain_return.explain_row(X_clf.iloc[[i]], cleaned.iloc[i], top_k)) for i in range(len(X))]
             out["reasons_spend"] = [self._displayed(explain_spend.explain_row(X_reg.iloc[[i]], cleaned.iloc[i], top_k)) for i in range(len(X))]
+
         return out
 
     def _displayed(self, reasons: list[dict]) -> list[dict]:
@@ -170,8 +180,14 @@ class Client:
             reason["value"] = self.history.to_display(reason["column"], reason["value"])
         return reasons
 
-    def score_purchase(self, purchase_date, basket: dict, customer_id=None, overrides: dict | None = None,
-                       explain: bool = True) -> PurchaseResult:
+    def score_purchase(
+        self, 
+        purchase_date, 
+        basket: dict, 
+        customer_id=None, 
+        overrides: dict | None = None,
+        explain: bool = True
+    ) -> PurchaseResult:
         """One new purchase: builds its row from the customer's history, then scores it."""
         raw, warnings = self.history.build_row(purchase_date, basket, customer_id, overrides)
         row = self.score(raw, explain=explain).iloc[0]
@@ -180,7 +196,9 @@ class Client:
             warnings += [f"{readable(column)} = {value} contradicts the other values, so it was treated as missing."
                          for column, value in overrides.items()
                          if column in cleaned and pd.isna(cleaned[column]) and not pd.isna(value)]
+            
         spend_range = (float(row["spend_low"]), float(row["spend_high"])) if "spend_low" in row else None
+
         return PurchaseResult(
             probability=float(row["probability"]), will_return=bool(row["will_return"]),
             threshold=float(self.settings.get("threshold", 0.5)),
@@ -190,7 +208,7 @@ class Client:
             reasons_return=row["reasons_return"] if explain else None,
             reasons_spend=row["reasons_spend"] if explain else None,
             warnings=warnings,
-            profile=self.history.customer_profile(customer_id, as_of=purchase_date) if self.history.is_returning(customer_id) else None,
+            profile=self.history.customer_profile(customer_id, as_of=purchase_date) if self.history.is_returning(customer_id, as_of=purchase_date) else None,
             customer_id=customer_id, purchase_date=pd.Timestamp(purchase_date).date(),
         )
 
@@ -201,12 +219,14 @@ class Client:
         """
         scored = self.score(raw_rows, explain=explain, top_k=3)
         scored["value_at_risk"] = (1 - scored["probability"]) * scored["spend_if_return"]
+
         if explain:
             # The strongest reason pointing the same way as the decision ("why will they (not) return?")
             main = [next((r for r in reasons if r["raises"] == decided), reasons[0] if reasons else None)
                     for reasons, decided in zip(scored.pop("reasons_return"), scored["will_return"])]
             scored["main_reason"] = [reason_text(r, "return") if r else "" for r in main]
             scored = scored.drop(columns=["reasons_spend"])
+
         scored["incentive_pays"] = scored["incentive_gain"] > 0
         order = {"Win back": 0, "Protect (VIP)": 1, "Nurture": 2, "Low priority": 3}
         scored["_rank"] = scored["segment"].map(order)
@@ -256,7 +276,7 @@ def format_result(result: PurchaseResult) -> str:
                   f"  Busiest months        {', '.join(pd.Timestamp(2000, m, 1).strftime('%b') for m in p['busiest_months'])}",
                   ""]
     else:
-        lines += ["Customer profile: no purchases in train.csv (new customer)", ""]
+        lines += ["Customer profile: no earlier purchases in train.csv (new customer)", ""]
 
     decision = "WILL RETURN" if result.will_return else "will NOT return"
     lines += ["Prediction",
@@ -265,6 +285,7 @@ def format_result(result: PurchaseResult) -> str:
               + (f"  (likely {euro(result.spend_range[0])} to {euro(result.spend_range[1])})" if result.spend_range else ""),
               f"  Expected value (P x spend)       {euro(result.expected_value)}",
               ""]
+    
     gain = result.incentive_gain
     lines += ["Recommendation",
               f"  Segment   {result.segment}",
@@ -272,10 +293,13 @@ def format_result(result: PurchaseResult) -> str:
               f"  Incentive {'pays for itself' if gain > 0 else 'does not pay for itself'} "
               f"(expected margin won back minus its cost: {euro(gain)})",
               ""]
+    
     for target, reasons in (("return", result.reasons_return), ("spend", result.reasons_spend)):
         if reasons is not None:
             lines.append(f"Why ({target})")
             lines += [f"  - {reason_text(r, target)}" for r in reasons] or [f"  {NO_REASONS}"]
+
     if result.warnings:
         lines += ["", "Warnings"] + [f"  ! {w}" for w in result.warnings]
+
     return "\n".join(lines)

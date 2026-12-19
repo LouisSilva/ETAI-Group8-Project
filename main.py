@@ -393,13 +393,16 @@ def main() -> None:
                     "  python main.py client --batch data/test.csv",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    
     who = client_parser.add_mutually_exclusive_group()
     who.add_argument("--customer", "-c", type=int, help="customer_id of a returning customer (history read from train.csv)")
     who.add_argument("--new", action="store_true", help="A new customer with no purchase history")
     client_parser.add_argument("--date", "-d", default=None, help="Purchase date, YYYY-MM-DD (default: today)")
     client_parser.add_argument("--payable", "-p", type=float, help="Total amount payable of the purchase (EUR)")
+
     for flag, column, kind in BASKET_FLAGS:
         client_parser.add_argument(flag, dest=column, type=kind, default=None, help=f"Basket: {column}")
+
     client_parser.add_argument("--input", "-i", type=Path, help="JSON file with customer_id, purchase_date, basket and overrides")
     client_parser.add_argument("--set", "-s", action="append", default=[], metavar="COLUMN=VALUE",
                                help="Override any column, history included (repeatable): what-if analysis")

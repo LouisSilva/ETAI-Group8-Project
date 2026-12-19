@@ -2,6 +2,8 @@
 import numpy as np
 import pandas as pd
 import pytest
+
+from sklearn.base import BaseEstimator
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import (HistGradientBoostingClassifier, HistGradientBoostingRegressor, RandomForestClassifier,
@@ -15,8 +17,11 @@ from src.preprocessing import build_preprocessor
 from src.sklearn_extensions import AnomalyScore
 
 
+TestData = tuple[pd.DataFrame, pd.Series, pd.Series, np.typing.NDArray[np.int64]]
+
+
 @pytest.fixture(scope="module")
-def data():
+def data() -> TestData:
     rng = np.random.default_rng(0)
     n, month = 300, rng.integers(1, 13, 300)
     X = pd.DataFrame({
@@ -36,7 +41,13 @@ def data():
     return X, y, spend, month
 
 
-def fit(X, y, model, encoder="target", anomaly=False):
+def fit(
+    X: pd.DataFrame, 
+    y: pd.Series, 
+    model: BaseEstimator, 
+    encoder: str = "target", 
+    anomaly: bool = False
+) -> Pipeline:
     prep = build_preprocessor({
         "scaler": "robust", "encoder": encoder, "random_state": 0,
         "target_type": "binary" if set(np.unique(y)) == {0, 1} else "continuous",
@@ -49,14 +60,14 @@ def fit(X, y, model, encoder="target", anomaly=False):
 
 
 @pytest.mark.parametrize("encoder", ["target", "count", "onehot", "ordinal"])
-def test_every_feature_maps_back_to_an_input_column(data, encoder):
+def test_every_feature_maps_back_to_an_input_column(data: TestData, encoder: str) -> None:
     X, y, _, _ = data
     pipeline = fit(X, y, HistGradientBoostingClassifier(max_iter=10), encoder)
     sources = {source_column(name) for name in transformed_features(pipeline, X.head(2)).columns}
     assert sources == set(X.columns) - {"month_sin", "month_cos"} | {"month"}
 
 
-def test_reasons_read_as_the_purchase(data):
+def test_reasons_read_as_the_purchase(data: TestData) -> None:
     X, y, _, month = data
     pipeline = fit(X, y, HistGradientBoostingClassifier(max_iter=30), "count", anomaly=True)
     reasons = {r["column"]: r for r in Explainer(pipeline).explain_row(X.iloc[[1]], top_k=20)}
@@ -67,7 +78,7 @@ def test_reasons_read_as_the_purchase(data):
     assert readable("warehouse") == "Warehouse"
 
 
-def test_a_model_without_preferences_gives_no_reasons(data):
+def test_a_model_without_preferences_gives_no_reasons(data: TestData) -> None:
     X, y, _, _ = data
     pipeline = fit(X, y, DummyClassifier(strategy="prior"))
     assert Explainer(pipeline, background=X).explain_row(X.iloc[[0]]) == []
@@ -80,7 +91,7 @@ def test_a_model_without_preferences_gives_no_reasons(data):
     (TransformedTargetRegressor(HistGradientBoostingRegressor(max_iter=20), func=np.log1p, inverse_func=np.expm1), "log(1 + spend)"),
     (RandomForestRegressor(n_estimators=10, random_state=0), "EUR"),
 ])
-def test_shap_values_add_up_in_the_stated_units(data, model, units):
+def test_shap_values_add_up_in_the_stated_units(data: TestData, model: BaseEstimator, units: str) -> None:
     X, y, spend, _ = data
     pipeline = fit(X, spend if units in ("log(1 + spend)", "EUR") else y, model)
     assert output_units(pipeline) == units

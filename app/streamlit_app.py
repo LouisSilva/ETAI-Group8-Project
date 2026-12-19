@@ -93,17 +93,31 @@ with tab_single:
         last = history.purchases(customer_id).iloc[-1] if customer_id is not None else None
         default_date = (last["purchase_date"] + pd.Timedelta(days=30)).date() if last is not None else date.today()
         purchase_date = st.date_input("Purchase date", value=default_date)
-        default_amount = float(history.purchases(customer_id)["total_amount_payable"].median()) if last is not None else 300.0
-        payable = st.number_input("Total amount payable (EUR)", min_value=0.0, value=round(default_amount, 2), step=10.0)
 
+        past = history.purchases(customer_id, as_of=purchase_date)
+        available = history.train.loc[history.train["purchase_date"] < pd.Timestamp(purchase_date)]
+        default_amount = (
+            float(past["total_amount_payable"].median())
+            if not past.empty
+            else 300.0
+        )
+
+        payable = st.number_input("Total amount payable (EUR)", min_value=0.0, value=round(default_amount, 2), step=10.0)
         basket = {"total_amount_payable": payable}
+
         with st.expander("Basket details (default: the customer's last basket, scaled)"):
             for column in ["salesperson", "commercial_zone", "transport_method", "payment_type", "warehouse"]:
-                options = sorted(history.train[column].dropna().astype(str).unique())
-                current = str(last[column]) if last is not None and pd.notna(last[column]) else options[0]
-                choice = st.selectbox(column.replace("_", " ").capitalize(), options, index=options.index(current) if current in options else 0,
-                                      format_func=lambda value, column=column: history.to_display(column, value))
-                if last is None or choice != current:
+                options = sorted(available[column].dropna().astype(str).unique())
+                choice = st.selectbox(
+                    column.replace("_", " ").capitalize(), 
+                    options, 
+                    index=None,
+                    placeholder="Use historical default",
+                    format_func=lambda value, 
+                    column=column: history.to_display(column, value)
+                )
+
+                if choice is not None:
                     basket[column] = choice
 
         overrides = {}
@@ -116,12 +130,13 @@ with tab_single:
                                         ("purchase_count_365d", "Purchases in the last 365 days", 100)]:
                     default = int(shown[col])
                     value = st.slider(label, 0, max(top, default), default)
+
                     if value != default:
                         overrides[col] = value
                         try:
                             shown.update(matching_history(built, {**built, **overrides}, set(overrides)))
                         except ValueError:
-                            pass                # two values that contradict each other: reported with the result
+                            pass # two values that contradict each other: reported with the result
                 st.caption("Defaults are computed from train.csv. Moving a slider re-scores the purchase.")
             elif customer_id is not None:
                 st.caption("This customer has no known purchase before this date, so there is no history to change.")

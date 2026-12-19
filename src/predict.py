@@ -32,7 +32,7 @@ def predict(
     output_prediction: bool = True, # The default settings are to have just ID and the prediction, which is for the kaggle submission
     output_regression: bool = False
 ) -> pd.DataFrame:
-    """Predict requested outputs, keeping one row per input observation."""
+    """Regression output includes only predicted returners. Otherwise keep all rows."""
     if not any([output_probability, output_prediction, output_regression]):
         raise ValueError("At least one output flag must be enabled.")
 
@@ -60,13 +60,15 @@ def predict(
 
     if output_regression:
         returning_customers = y_clf_pred == 1
-        y_reg_pred = np.full(len(X), np.nan)
 
-        if returning_customers.any():
-            X_reg = X[regressor.feature_names_in_]
-            y_reg_pred[returning_customers] = regressor.predict(X_reg.iloc[np.flatnonzero(returning_customers)])
+        # Only include customers predicted to return
+        predictions = predictions.loc[returning_customers].reset_index(drop=True)
 
-        predictions[regression_target] = y_reg_pred
+        predictions[regression_target] = (
+            regressor.predict(X.loc[returning_customers, regressor.feature_names_in_])
+            if returning_customers.any() 
+            else np.empty(0)
+        )
 
     return predictions
 
