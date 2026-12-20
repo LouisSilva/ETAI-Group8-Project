@@ -9,6 +9,7 @@ from .data import load_data, join_clients
 from .cleaning import clean_dataset
 from .preprocessing import split_features_target, add_features
 
+
 def prepare_features(input_df: pd.DataFrame, config: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     Same steps as in training, for purchases to predict: add the customer columns, clean (no row

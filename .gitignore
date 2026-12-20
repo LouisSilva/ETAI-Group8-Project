@@ -9,7 +9,12 @@ __pycache__/
 *.egg-info/
 catboost_info/
 
-models/
+# Ignore everything inside models/
+models/*
+
+# Except current_classification.joblib and current_regression.joblib
+!models/current_classification.joblib
+!models/current_regression.joblib
 
 # Ignore everything inside results/
 results/*

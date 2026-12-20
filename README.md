@@ -123,14 +123,6 @@ To train the regression model (spend in the next 90 days, for customers who retu
 python main.py train regression
 ```
 
-The algorithm comes from `regression -> models -> selected_model` in `config.yaml`. To compare algorithms without editing the config, pass `--model`:
-
-```cmd
-python main.py train regression --model random_forest
-python main.py train regression --model hist_gradient_boosting
-python main.py train regression --model xgboost
-```
-
 Every run writes a report to `results/` (`run_<id>.txt` for classification, `run_<id>_regression.txt` for regression) and adds a row to `results/runs.csv` (the scoreboard). Models are saved to `models/classification.joblib` and `models/regression.joblib` (paths set under `output:` in `config.yaml`). Add `--no-save` to skip saving the model.
 
 ## Predict Command
