@@ -1,3 +1,4 @@
+"""Feature selection by vote of three models, fitted inside each training fold (EDA 2.8)."""
 from typing import Self
 
 import numpy as np
@@ -11,18 +12,20 @@ from sklearn.preprocessing import StandardScaler
 
 class VoteSelector(SelectorMixin, BaseEstimator):
     """
-    Keeps the features chosen by at least `min_votes` of three models, fitted on the training
-    rows only: a random forest and gradient boosting vote for features with above-average
-    importance, an L1-penalised logistic regression for features it doesn't shrink to zero.
+    Keeps the features chosen by at least `min_votes` of three models, fitted on the training rows
+    only: a random forest and gradient boosting vote for the features with above-average importance,
+    and an L1 model (logistic regression for classification, Lasso for regression) for the features
+    it does not shrink to zero.
     """
     def __init__(
-        self, 
-        min_votes: int = 2, 
+        self,
+        min_votes: int = 2,
         lasso_C: float = 0.01,
         lasso_alpha: float = 0.01,
         random_state: int | None = None,
         task: str = "classification",
     ) -> None:
+        """Stores the settings; the voters are fitted in `fit`."""
         self.min_votes = min_votes
         self.lasso_C = lasso_C
         self.lasso_alpha = lasso_alpha
@@ -30,12 +33,13 @@ class VoteSelector(SelectorMixin, BaseEstimator):
         self.task = task
 
     def __setstate__(self, state):
-        # Compatibility with previously saved classification pipelines
+        """Pipelines saved before the regression option load as classification selectors."""
         state.setdefault("task", "classification")
         state.setdefault("lasso_alpha", 0.01)
         super().__setstate__(state)
 
     def fit(self, X, y) -> Self:
+        """Fits the three voters and stores the votes per feature (`votes_`) and the kept features (`support_`)."""
         if self.task == "classification":
             Forest = RandomForestClassifier
             Booster = GradientBoostingClassifier
@@ -60,17 +64,17 @@ class VoteSelector(SelectorMixin, BaseEstimator):
                 alpha=self.lasso_alpha,
                 max_iter=10000
             ).fit(X_scaled, y_scaled)
-        
+
         else:
             raise ValueError(f"Unknown task: {self.task}")
 
         forest = Forest(
-            n_estimators=200, 
-            min_samples_leaf=20, 
-            random_state=self.random_state, 
+            n_estimators=200,
+            min_samples_leaf=20,
+            random_state=self.random_state,
             n_jobs=1
         ).fit(X, y)
-        
+
         booster = Booster(random_state=self.random_state).fit(X, y)
 
         self.votes_ = np.sum([
@@ -81,11 +85,12 @@ class VoteSelector(SelectorMixin, BaseEstimator):
 
         self.support_ = self.votes_ >= self.min_votes
 
-        # Prevent an empty feature set from breaking the pipeline: this fallback retains the features with the highest number of votes if none satisfy `min_votes`.
+        # No feature reaches min_votes: keep the most-voted ones rather than none
         if not self.support_.any():
             self.support_ = self.votes_ == self.votes_.max()
 
         return self
 
     def _get_support_mask(self):
+        """Mask of the kept features, used by `transform`."""
         return self.support_

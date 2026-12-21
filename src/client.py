@@ -35,7 +35,7 @@ SEGMENTS = {
 
 
 class ModelsNotFoundError(FileNotFoundError):
-    pass
+    """The trained models are missing: train both tasks before using the client."""
 
 
 def incentive_gain(probability, spend, margin_rate: float, incentive_cost: float, incentive_uplift: float) -> np.ndarray:
@@ -71,6 +71,7 @@ class Client:
     """Loads the saved models once and scores purchases. Never trains."""
 
     def __init__(self, config: dict, history: CustomerHistory | None = None):
+        """Loads both trained models and the spend range; raises ModelsNotFoundError if a model is missing."""
         self.config = config
         self.settings = config["client"]
         tasks = config["tasks"]
@@ -92,9 +93,9 @@ class Client:
 
     @classmethod
     def from_pipelines(
-        cls, 
-        config: dict, 
-        classifier, 
+        cls,
+        config: dict,
+        classifier,
         regressor,
         spend_log_error: list[float] | None = None,
         history: CustomerHistory | None = None
@@ -114,6 +115,7 @@ class Client:
 
     # ----- Explainers (built on first use) ----- #
     def explainers(self) -> tuple[Explainer, Explainer]:
+        """SHAP explainers of both models, built on first use and then reused."""
         if self._explainers is None:
             background = returners = None
             if not all(_is_tree(m) for m in (self.classifier, self.regressor)):
@@ -181,10 +183,10 @@ class Client:
         return reasons
 
     def score_purchase(
-        self, 
-        purchase_date, 
-        basket: dict, 
-        customer_id=None, 
+        self,
+        purchase_date,
+        basket: dict,
+        customer_id=None,
         overrides: dict | None = None,
         explain: bool = True
     ) -> PurchaseResult:
@@ -196,7 +198,7 @@ class Client:
             warnings += [f"{readable(column)} = {value} contradicts the other values, so it was treated as missing."
                          for column, value in overrides.items()
                          if column in cleaned and pd.isna(cleaned[column]) and not pd.isna(value)]
-            
+
         spend_range = (float(row["spend_low"]), float(row["spend_high"])) if "spend_low" in row else None
 
         return PurchaseResult(
@@ -236,6 +238,7 @@ class Client:
 
 
 def _is_tree(pipeline) -> bool:
+    """Whether the pipeline ends with a tree model, which SHAP explains without background rows."""
     from .explain import _TREE_MODELS, final_model
     return isinstance(final_model(pipeline), _TREE_MODELS)
 
@@ -285,7 +288,7 @@ def format_result(result: PurchaseResult) -> str:
               + (f"  (likely {euro(result.spend_range[0])} to {euro(result.spend_range[1])})" if result.spend_range else ""),
               f"  Expected value (P x spend)       {euro(result.expected_value)}",
               ""]
-    
+
     gain = result.incentive_gain
     lines += ["Recommendation",
               f"  Segment   {result.segment}",
@@ -293,7 +296,7 @@ def format_result(result: PurchaseResult) -> str:
               f"  Incentive {'pays for itself' if gain > 0 else 'does not pay for itself'} "
               f"(expected margin won back minus its cost: {euro(gain)})",
               ""]
-    
+
     for target, reasons in (("return", result.reasons_return), ("spend", result.reasons_spend)):
         if reasons is not None:
             lines.append(f"Why ({target})")

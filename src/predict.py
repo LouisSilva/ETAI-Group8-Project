@@ -1,3 +1,8 @@
+"""
+Batch prediction with saved pipelines: the same cleaning and features as in training, then the
+classifier's decision and probability and, for the purchases predicted to return, the spend.
+Writes the Kaggle submission and the regression predictions.
+"""
 from pathlib import Path
 import joblib
 
@@ -67,7 +72,7 @@ def predict(
 
         predictions[regression_target] = (
             regressor.predict(X.loc[returning_customers, regressor.feature_names_in_])
-            if returning_customers.any() 
+            if returning_customers.any()
             else np.empty(0)
         )
 

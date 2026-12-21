@@ -1,4 +1,4 @@
-"""Data Loading."""
+"""Loading the CSV files and adding the customer columns of clientes.csv to each purchase."""
 import pandas as pd
 from pathlib import Path
 

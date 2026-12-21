@@ -1,4 +1,4 @@
-"""Config Loading."""
+"""Reading config.yaml, the single place where every setting of the project lives."""
 import yaml
 from pathlib import Path
 

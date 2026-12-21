@@ -150,6 +150,7 @@ class LimeExplainer:
     """
 
     def __init__(self, pipeline, X_background: pd.DataFrame, num_samples: int = 2000, random_state: int = 42):
+        """Sets up LIME on the preprocessed training rows, so it perturbs the features the model sees."""
         from lime.lime_tabular import LimeTabularExplainer
 
         self.pipeline = pipeline
@@ -233,6 +234,7 @@ def interval_coverage(y_true, low, high, n_groups: int = 5) -> pd.DataFrame:
     frame["group"] = pd.qcut(frame["y"].rank(method="first"), n_groups, labels=[f"Q{i}" for i in range(1, n_groups + 1)])
 
     def summary(part: pd.DataFrame) -> pd.Series:
+        """Share of purchases inside, below and above the range, and their median spend."""
         return pd.Series({"rows": len(part), "inside": part["inside"].mean(), "below": part["below"].mean(),
                           "above": part["above"].mean(), "actual_median": part["y"].median()})
 

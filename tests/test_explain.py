@@ -22,6 +22,7 @@ TestData = tuple[pd.DataFrame, pd.Series, pd.Series, np.typing.NDArray[np.int64]
 
 @pytest.fixture(scope="module")
 def data() -> TestData:
+    """Small synthetic dataset with numeric, calendar and categorical columns and missing values."""
     rng = np.random.default_rng(0)
     n, month = 300, rng.integers(1, 13, 300)
     X = pd.DataFrame({
@@ -42,12 +43,13 @@ def data() -> TestData:
 
 
 def fit(
-    X: pd.DataFrame, 
-    y: pd.Series, 
-    model: BaseEstimator, 
-    encoder: str = "target", 
+    X: pd.DataFrame,
+    y: pd.Series,
+    model: BaseEstimator,
+    encoder: str = "target",
     anomaly: bool = False
 ) -> Pipeline:
+    """Fits the project's preprocessing and the given model on the synthetic data."""
     prep = build_preprocessor({
         "scaler": "robust", "encoder": encoder, "random_state": 0,
         "target_type": "binary" if set(np.unique(y)) == {0, 1} else "continuous",
@@ -61,6 +63,7 @@ def fit(
 
 @pytest.mark.parametrize("encoder", ["target", "count", "onehot", "ordinal"])
 def test_every_feature_maps_back_to_an_input_column(data: TestData, encoder: str) -> None:
+    """Every transformed feature maps back to an input column, for every encoder."""
     X, y, _, _ = data
     pipeline = fit(X, y, HistGradientBoostingClassifier(max_iter=10), encoder)
     sources = {source_column(name) for name in transformed_features(pipeline, X.head(2)).columns}
@@ -68,6 +71,7 @@ def test_every_feature_maps_back_to_an_input_column(data: TestData, encoder: str
 
 
 def test_reasons_read_as_the_purchase(data: TestData) -> None:
+    """Reasons show the purchase's own values and readable labels."""
     X, y, _, month = data
     pipeline = fit(X, y, HistGradientBoostingClassifier(max_iter=30), "count", anomaly=True)
     reasons = {r["column"]: r for r in Explainer(pipeline).explain_row(X.iloc[[1]], top_k=20)}
@@ -79,6 +83,7 @@ def test_reasons_read_as_the_purchase(data: TestData) -> None:
 
 
 def test_a_model_without_preferences_gives_no_reasons(data: TestData) -> None:
+    """A model that ignores the features gives no reasons."""
     X, y, _, _ = data
     pipeline = fit(X, y, DummyClassifier(strategy="prior"))
     assert Explainer(pipeline, background=X).explain_row(X.iloc[[0]]) == []
@@ -92,6 +97,7 @@ def test_a_model_without_preferences_gives_no_reasons(data: TestData) -> None:
     (RandomForestRegressor(n_estimators=10, random_state=0), "EUR"),
 ])
 def test_shap_values_add_up_in_the_stated_units(data: TestData, model: BaseEstimator, units: str) -> None:
+    """SHAP values add up to the prediction, in the units the explainer states."""
     X, y, spend, _ = data
     pipeline = fit(X, spend if units in ("log(1 + spend)", "EUR") else y, model)
     assert output_units(pipeline) == units

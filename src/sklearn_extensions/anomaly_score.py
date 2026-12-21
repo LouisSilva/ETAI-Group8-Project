@@ -1,3 +1,4 @@
+"""Pipeline step that adds an anomaly score of each purchase as an extra feature (EDA 2.4)."""
 from typing import Self
 
 import numpy as np
@@ -16,23 +17,25 @@ class AnomalyScore(TransformerMixin, BaseEstimator):
     rows only and then scores any rows, so it runs unchanged in CV and on data to predict.
     """
     def __init__(
-        self, 
-        method: str = "isolation_forest", 
-        n_neighbors: int = 20, 
+        self,
+        method: str = "isolation_forest",
+        n_neighbors: int = 20,
         random_state=None
     ) -> None:
+        """Stores the settings; the detector is created in `fit`."""
         self.method = method
         self.n_neighbors = n_neighbors
         self.random_state = random_state
 
     def fit(self, X, y=None) -> Self:
+        """Fits the detector on the training rows."""
         if self.method == "isolation_forest":
             self.detector_ = IsolationForest(random_state=self.random_state)
         elif self.method == "lof":
             self.detector_ = LocalOutlierFactor(n_neighbors=self.n_neighbors, novelty=True)
         else:
             raise ValueError(f"Unknown anomaly method: {self.method}. Options: isolation_forest, lof")
-        
+
         self.detector_.fit(X)
         self.n_features_in_ = np.asarray(X).shape[1]
         return self
@@ -45,9 +48,11 @@ class AnomalyScore(TransformerMixin, BaseEstimator):
         return self.transform(X)
 
     def transform(self, X):
+        """Returns X with the anomaly score of each row as an extra last column."""
         return np.column_stack([X, -self.detector_.score_samples(X)])
 
     def get_feature_names_out(self, input_features=None):
+        """Input names followed by `anomaly_score`."""
         if input_features is None:
             input_features = [f"x{i}" for i in range(self.n_features_in_)]
         return np.append(np.asarray(input_features, dtype=object), "anomaly_score")

@@ -19,6 +19,7 @@ RNG = np.random.default_rng(0)
 
 
 def test_calibration_bins_cover_every_row() -> None:
+    """Every row falls in one bin, and calibrated predictions match the observed rates."""
     proba = RNG.uniform(size=500)
     y = (RNG.uniform(size=500) < proba).astype(int)
     table = calibration_table(y, proba, n_bins=10)
@@ -30,6 +31,7 @@ def test_calibration_bins_cover_every_row() -> None:
 
 
 def test_interval_coverage_counts_inside_below_above() -> None:
+    """Rows are counted as inside, below or above the range, overall and per spend quintile."""
     y = np.arange(1, 101, dtype=float)
     everything = interval_coverage(y, np.full(100, -np.inf), np.full(100, np.inf))
     assert everything.loc["All", "inside"] == 1
@@ -39,12 +41,14 @@ def test_interval_coverage_counts_inside_below_above() -> None:
 
 
 def test_incentive_gain_caps_the_uplift_at_certainty() -> None:
+    """The incentive cannot raise a probability above 1."""
     # P = 0.95: an uplift of 0.10 can only add 0.05
     gain = incentive_gain([0.95, 0.5], [1000, 1000], **SETTINGS)
     assert gain.tolist() == pytest.approx([0.05 * 1000 * 0.5 - 25, 0.1 * 1000 * 0.5 - 25])
 
 
 def test_threshold_sweep_contacts_more_as_the_threshold_rises() -> None:
+    """A higher threshold contacts more customers and catches fewer returners."""
     proba = RNG.uniform(size=300)
     y = (RNG.uniform(size=300) < proba).astype(int)
     sweep = threshold_sweep(y, proba, np.full(300, 800.0), SETTINGS)
@@ -53,11 +57,12 @@ def test_threshold_sweep_contacts_more_as_the_threshold_rises() -> None:
 
 
 def test_incentive_sensitivity_grid_shape_and_direction() -> None:
+    """The sensitivity grid has one cell per cost and uplift, and cheap effective incentives pay."""
     share, total = incentive_sensitivity(
-        np.full(10, 0.4), 
-        np.full(10, 1000.0), 
+        np.full(10, 0.4),
+        np.full(10, 1000.0),
         0.5,
-        costs=[10, 100], 
+        costs=[10, 100],
         uplifts=[0.05, 0.2]
     )
 
@@ -67,8 +72,9 @@ def test_incentive_sensitivity_grid_shape_and_direction() -> None:
 
 
 def test_segment_backtest_uses_spend_of_returners_only() -> None:
+    """The back-test averages the spend of returning customers only."""
     scored = pd.DataFrame({
-        "segment": ["A", "A", "B"], 
+        "segment": ["A", "A", "B"],
         "probability": [0.8, 0.6, 0.2],
         "spend_if_return": [100.0, 300.0, 50.0]
     })
@@ -80,6 +86,7 @@ def test_segment_backtest_uses_spend_of_returners_only() -> None:
 
 
 def test_refit_is_seeded_and_leaves_the_original_alone() -> None:
+    """Refitting is seeded, so two refits agree, and the original pipeline is not modified."""
     from sklearn.model_selection import StratifiedKFold
     from sklearn.preprocessing import TargetEncoder
 
@@ -99,6 +106,7 @@ def test_refit_is_seeded_and_leaves_the_original_alone() -> None:
 
 
 def test_raw_rows_follow_the_requested_order() -> None:
+    """Raw rows come back in the order asked, without duplicates."""
     raw = pd.DataFrame({"ID": [10, 11, 12, 12], "value": [0, 1, 2, 2]})   # a duplicate row, as in train.csv
     cleaned = pd.DataFrame({"ID": [10, 11, 12]}, index=[0, 1, 2])
     splits = LabelledSplits(raw, cleaned, *[None] * 9)
@@ -106,16 +114,19 @@ def test_raw_rows_follow_the_requested_order() -> None:
 
 
 def _toy_data(n: int = 300) -> tuple[pd.DataFrame, pd.Series]:
+    """Two columns: one that drives the target and one that does not."""
     X = pd.DataFrame({"signal": RNG.normal(size=n), "noise": RNG.normal(size=n)})
     return X, X["signal"]
 
 
 def _pipeline(model: BaseEstimator) -> Pipeline:
+    """Scaling followed by the given model."""
     prep = ColumnTransformer([("numeric", StandardScaler(), ["signal", "noise"])])
     return Pipeline([("prep", prep), ("model", model)])
 
 
 def test_lime_finds_the_signal_and_its_direction() -> None:
+    """LIME ranks the signal first with the right sign, also for a log-target regressor."""
     X, signal = _toy_data()
     classifier = _pipeline(RandomForestClassifier(n_estimators=50, random_state=0)).fit(X, (signal > 0).astype(int))
     weights = lime_explanation(classifier, X, X.iloc[[0]].assign(signal=2.0), num_samples=500)

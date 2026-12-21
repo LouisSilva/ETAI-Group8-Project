@@ -1,7 +1,7 @@
 [project]
 name = "etai-group8-project"
 version = "0.1.0"
-requires-python = ">=3.13"
+requires-python = ">=3.13,<3.15"
 dependencies = [
     "category-encoders==2.11.2",
     "joblib==1.6.0",

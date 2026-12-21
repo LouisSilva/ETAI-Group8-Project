@@ -30,16 +30,19 @@ st.set_page_config(page_title="Will they return? | Everything & Then Some", layo
 
 @st.cache_resource(show_spinner="Loading the models and the customer history...")
 def get_client() -> Client:
+    """Client with the trained models, loaded once and shared by every page."""
     return Client(load_yaml_config())
 
 
 @st.cache_data(show_spinner="Scoring the purchases...")
 def score_csv(data: bytes) -> pd.DataFrame:
+    """Call list for an uploaded CSV (test.csv schema)."""
     from io import BytesIO
     return get_client().call_list(pd.read_csv(BytesIO(data)))
 
 
 def euro(value: float) -> str:
+    """Formats an amount in euros for display."""
     return f"EUR {value:,.0f}"
 
 
@@ -109,11 +112,11 @@ with tab_single:
             for column in ["salesperson", "commercial_zone", "transport_method", "payment_type", "warehouse"]:
                 options = sorted(available[column].dropna().astype(str).unique())
                 choice = st.selectbox(
-                    column.replace("_", " ").capitalize(), 
-                    options, 
+                    column.replace("_", " ").capitalize(),
+                    options,
                     index=None,
                     placeholder="Use historical default",
-                    format_func=lambda value, 
+                    format_func=lambda value,
                     column=column: history.to_display(column, value)
                 )
 

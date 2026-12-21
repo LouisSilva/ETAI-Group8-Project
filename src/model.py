@@ -1,20 +1,24 @@
+"""
+The models and the full pipeline. `build_pipeline` chains, in this order: preprocessing ->
+optional anomaly score -> optional feature selection -> model (optionally wrapped to remove
+training outliers, and for regression to work on the log of the spend). Every step is fitted on
+the training rows only, so the same pipeline runs in cross-validation and on new purchases.
+"""
 import numpy as np
-from sklearn.pipeline import Pipeline
-from sklearn.dummy import DummyClassifier
-from sklearn.ensemble import AdaBoostClassifier, BaggingClassifier, GradientBoostingClassifier, HistGradientBoostingClassifier, RandomForestClassifier
-from sklearn.linear_model import LogisticRegression
-from sklearn.naive_bayes import GaussianNB
-from sklearn.tree import DecisionTreeClassifier
-from sklearn.random_projection import SparseRandomProjection
-from xgboost import XGBClassifier
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.dummy import DummyClassifier, DummyRegressor
-from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
+from sklearn.ensemble import (AdaBoostClassifier, BaggingClassifier, GradientBoostingClassifier,
+                              HistGradientBoostingClassifier, HistGradientBoostingRegressor,
+                              RandomForestClassifier, RandomForestRegressor)
 from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.naive_bayes import GaussianNB
+from sklearn.pipeline import Pipeline
+from sklearn.random_projection import SparseRandomProjection
+from sklearn.tree import DecisionTreeClassifier
 from xgboost import XGBClassifier, XGBRegressor
 
-from src.preprocessing import build_preprocessor
-from src.sklearn_extensions import AnomalyScore, TrainingOutlierRemoval, VoteSelector
+from .preprocessing import build_preprocessor
+from .sklearn_extensions import AnomalyScore, TrainingOutlierRemoval, VoteSelector
 
 
 def adaboost(max_depth: int = 1, **params) -> AdaBoostClassifier:
@@ -26,11 +30,11 @@ def adaboost(max_depth: int = 1, **params) -> AdaBoostClassifier:
 
 
 def oblique_random_forest(
-    n_estimators: int = 100, 
-    n_components: int = 10, 
+    n_estimators: int = 100,
+    n_components: int = 10,
     density="auto",
-    random_state=None, 
-    n_jobs=None, 
+    random_state=None,
+    n_jobs=None,
     **tree_params
 ) -> BaggingClassifier:
     """
@@ -44,7 +48,7 @@ def oblique_random_forest(
         ("project", SparseRandomProjection(n_components=n_components, density=density)),
         ("tree", DecisionTreeClassifier(**tree_params)),
     ])
-    
+
     return BaggingClassifier(estimator=oblique_tree, n_estimators=n_estimators, random_state=random_state, n_jobs=n_jobs)
 
 
@@ -72,6 +76,10 @@ _REGRESSORS = {
 
 
 def build_model(model_config: dict, task: str = "classification"):
+    """
+    Builds the model named by `selected_model`, with its parameters from `model_config`. For
+    regression with `log_target`, the model is fitted on log(1 + spend) and predicts in euros.
+    """
     registries = {
         "classification": _CLASSIFIERS,
         "regression": _REGRESSORS,
@@ -99,9 +107,9 @@ def build_pipeline(
     task: str = "classification"
 ) -> Pipeline:
     """
-    The estimator that is cross-validated, tuned and refit: preprocessing, feature selection,
-    (if `selection_config["enabled"]`), anomaly/outlier detection, and model as one Pipeline, so every learned step is
-    re-fit on the training part of each fold. Step names address hyperparameters from outside
+    The estimator that is cross-validated, tuned and refit: preprocessing, the anomaly score and
+    feature selection (each if enabled), then the model (wrapped by outlier removal if enabled), as
+    one Pipeline, so every learned step is re-fit on the training part of each fold. Step names address hyperparameters from outside
     (`model__max_depth`, `select__min_votes`). `memory` (a folder) caches the fitted
     preprocessing and selection steps: a fit on the same rows with the same settings is
     reused instead of repeated, so tuning the model doesn't refit them in every trial.
@@ -123,11 +131,11 @@ def build_pipeline(
             lasso_alpha=selection_config.get("lasso_alpha", 0.01),
             random_state=selection_config.get("random_state")
         )))
-        
+
     model = build_model(model_config, task)
     if outlier_config and outlier_config.get("enabled", False):
         model = TrainingOutlierRemoval(
-            model, 
+            model,
             eps_quantile=outlier_config.get("eps_quantile", 0.95),
             min_samples=outlier_config.get("min_samples", 10)
         )

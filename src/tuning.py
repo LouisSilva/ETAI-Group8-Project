@@ -1,8 +1,8 @@
 """
 Hyperparameter tuning with Optuna, and nested cross-validation.
 
-Tuning with Optuna (preprocessing options, model choice and hyperparameters), and nested cross-validation.
-Uses the development set only, and scores every candidate by cross-validation of the
+Optuna searches the preprocessing options, the model and its hyperparameters together. It uses the
+development set only, and scores every candidate by cross-validation of the
 whole pipeline on the same folds, on the selection metric. The best trial's score is the
 maximum of many noisy scores, so it is optimistic; the honest estimate of "tune, then refit"
 comes from `nested_cross_validate`.
@@ -32,6 +32,7 @@ class PipelineSearch:
     usual hyperparameter search of the model set in config.yaml.
     """
     def __init__(self, config: dict, task: str, memory=None) -> None:
+        """Stores the config, the task and the pipeline cache."""
         self.config = config
         self.task = task
         self.memory = memory
@@ -108,6 +109,7 @@ def tune_pipeline(
     study with every trial (mean score and fold std), and the config of the best trial.
     """
     def objective(trial):
+        """Mean CV score of one sampled pipeline; the fold std is kept for the report."""
         _, candidate = search.sample(trial)
         scores = cross_val_score(candidate, X, y, cv=cv, scoring=scorer, n_jobs=n_jobs)
         trial.set_user_attr("std", float(scores.std(ddof=1)))

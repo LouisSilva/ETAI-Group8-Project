@@ -41,6 +41,7 @@ class CustomerHistory:
     """The cleaned purchases of train.csv, indexed by customer, to build new purchase rows."""
 
     def __init__(self, config: dict, train: pd.DataFrame | None = None):
+        """Loads and cleans train.csv once, and groups the purchases by customer."""
         self.config = config
         cleaning = config["cleaning"]
         self.rename = cleaning["rename_columns"]                    # raw name -> cleaned name
@@ -85,6 +86,7 @@ class CustomerHistory:
         return rows.loc[rows["purchase_date"] < date]
 
     def is_returning(self, customer_id, as_of=None) -> bool:
+        """Whether the customer has purchases in train.csv before `as_of`."""
         return customer_id is not None and not self.purchases(customer_id, as_of).empty
 
     # ----- History of a new purchase ----- #
@@ -115,10 +117,10 @@ class CustomerHistory:
 
     # ----- The new purchase row ----- #
     def build_row(
-        self, 
-        purchase_date, 
-        basket: dict, 
-        customer_id=None, 
+        self,
+        purchase_date,
+        basket: dict,
+        customer_id=None,
         overrides: dict | None = None,
         row_id: int = 0
     ) -> tuple[pd.DataFrame, list[str]]:
@@ -183,8 +185,8 @@ class CustomerHistory:
         return raw.reindex(columns=self.raw_columns), warnings
 
     def _basket(
-        self, 
-        basket: dict, 
+        self,
+        basket: dict,
         reference: pd.Series | None,
         available: pd.DataFrame
     ) -> dict:
@@ -220,10 +222,10 @@ class CustomerHistory:
         past = self.purchases(customer_id, as_of=as_of)
         if past.empty:
             return {"customer_id": customer_id, "known_purchases": 0}
-        
+
         as_of = (
-            pd.Timestamp(as_of).normalize() 
-            if as_of is not None 
+            pd.Timestamp(as_of).normalize()
+            if as_of is not None
             else past["purchase_date"].max() + pd.Timedelta(days=1)
         )
 
@@ -275,12 +277,13 @@ def matching_history(before: dict, after: dict, changed: set[str]) -> dict:
 
     if not changed & {gap_column, *counts}:
         return {}
-    
+
     new = {c: after[c] for c in [gap_column] + counts + spends}
     if any(pd.isna(v) for v in new.values()):      # e.g. a new customer: no gap to keep consistent
         return {}
 
     def contradiction(first: str, second: str) -> ValueError:
+        """Error naming two values that cannot both be true."""
         return ValueError(f"These two values contradict each other: {readable(first)} = {after[first]:g} and "
                           f"{readable(second)} = {after[second]:g}.")
 
@@ -317,7 +320,7 @@ def matching_history(before: dict, after: dict, changed: set[str]) -> dict:
                 new[spend] = new[count] * (before[spend] / before[count] if before[count] else mean)
             new[spend] = float(max(new[spend], floor))
         floor = new[spend]
-        
+
     return {c: round(v, 2) if c in spends else int(v) for c, v in new.items() if c not in changed and v != after[c]}
 
 

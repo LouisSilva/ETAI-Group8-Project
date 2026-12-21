@@ -1,3 +1,11 @@
+"""
+Everything between the clean data and the model input:
+
+- the split into features and targets, and the chronological development / test split;
+- the features added row by row before modelling (ratio features and calendar features);
+- the preprocessing step of the pipeline (scaling, imputation and encoding), fitted inside each
+  training fold.
+"""
 import math
 from typing import Any
 import numpy as np
@@ -17,12 +25,12 @@ from .sklearn_extensions import NamedCountEncoder
 def split_features_target(df: pd.DataFrame, config: dict) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
     """
     Takes the DataFrame as input and splits it into the feature set (X), and the target sets for the classification and regression problem.
-    
+
     Returns (X, y_classification, y_regression)
     """
     classification_target = config["tasks"]["classification"]["target"]
     regression_target = config["tasks"]["regression"]["target"]
-    
+
     drop_columns = set(config["preprocessing"].get("drop_columns", []))
     drop_columns.update([classification_target, regression_target])
 
@@ -34,13 +42,13 @@ def split_features_target(df: pd.DataFrame, config: dict) -> tuple[pd.DataFrame,
 
 
 def development_test_split(
-    X: pd.DataFrame, 
-    y_classification: pd.Series, 
+    X: pd.DataFrame,
+    y_classification: pd.Series,
     y_regression: pd.Series,
     split_config: dict
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series, pd.Series, pd.Series]:
     """
-    Returns (X_dev, X_test, y_clf_dev, y_clf_test, y_reg_dev, y_reg_test), 
+    Returns (X_dev, X_test, y_clf_dev, y_clf_test, y_reg_dev, y_reg_test),
     where clf = classification, and reg = regression.
     """
     dates = X["purchase_date"]
@@ -187,6 +195,7 @@ def add_calendar_features(df: pd.DataFrame, calendar_config: dict, date_column: 
         out["spike_month"] = month.isin(spikes).astype(float).where(dates.notna())
     if "days_to_next_spike" in wanted:
         def days_to_next(date):
+            """Days from the purchase to the first day of the next peak month (0 on that day)."""
             if pd.isna(date):
                 return np.nan
             starts = [pd.Timestamp(date.year + y, m, 1) for y in (0, 1) for m in spikes]
@@ -206,9 +215,9 @@ def add_features(df: pd.DataFrame, preprocessing_config: dict) -> pd.DataFrame:
 
 def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
     """
-    Builds the unfitted ColumnTransformer described by `preprocessing_config`: scaling and 
+    Builds the unfitted ColumnTransformer described by `preprocessing_config`: scaling and
     imputation for numeric columns (scaled first, so distance-based imputers compare columns
-    on one scale; scalers ignore NaN when fitting), imputation and encoding for categorical 
+    on one scale; scalers ignore NaN when fitting), imputation and encoding for categorical
     columns, and the missingness flags passed through. Every encoder tolerates unseen categories.
     """
     random_state = preprocessing_config.get("random_state")
@@ -233,12 +242,12 @@ def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
     selected_categorical_imputer = preprocessing_config["categorical_imputation"].get("selected_imputer", "simple_imputer")
     if selected_categorical_imputer not in _CATEGORICAL_IMPUTERS:
         raise ValueError(f"Unknown categorical imputer: {selected_categorical_imputer}. Options: {list(_CATEGORICAL_IMPUTERS)}")
-    
+
     categorical_pipeline = Pipeline([
         ("impute", _CATEGORICAL_IMPUTERS[selected_categorical_imputer](preprocessing_config["categorical_imputation"].get(selected_categorical_imputer, {}), random_state)),
         ("encode", encoder),
     ])
-    
+
     return ColumnTransformer([
         ("numeric", numeric_pipeline, preprocessing_config["numeric_features"]),
         ("categorical", categorical_pipeline, preprocessing_config["categorical_features"]),

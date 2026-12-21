@@ -128,6 +128,7 @@ class Explainer:
 
     def __init__(self, pipeline: Pipeline, background: pd.DataFrame | None = None, background_rows: int = 200,
                  random_state: int = 42):
+        """Picks the SHAP explainer: exact for tree models, sampled from training rows for the others."""
         self.pipeline = pipeline
         self.model = final_model(pipeline)
         self.is_classifier = hasattr(self.model, "predict_proba")

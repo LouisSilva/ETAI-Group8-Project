@@ -1,3 +1,8 @@
+"""
+Scoring of the pipelines: the scorers for the metrics named in config.yaml, chronological
+cross-validation with out-of-fold predictions, the text summaries used in the reports, and the
+single scoring of the held-out test set.
+"""
 import numpy as np
 from numpy.typing import NDArray
 import pandas as pd
@@ -53,7 +58,7 @@ def cross_validate_pipeline(pipeline, X, y, cv, scorers: dict, selection_metric:
         return_indices=True,
         n_jobs=n_jobs
     )
-    
+
     fold_scores = pd.DataFrame({"fold": range(1, cv.get_n_splits() + 1)})
     fold_scores["train"] = scores[f"train_{selection_metric}"]
     fold_scores["validation"] = scores[f"test_{selection_metric}"]
@@ -64,7 +69,7 @@ def cross_validate_pipeline(pipeline, X, y, cv, scorers: dict, selection_metric:
     oof_proba = np.full(len(X), np.nan)
     for model, val_idx in zip(scores["estimator"], scores["indices"]["test"]):
         oof_proba[val_idx] = out_of_fold_values(model, X.iloc[val_idx])
-        
+
     return fold_scores, oof_proba
 
 
@@ -87,11 +92,11 @@ def oof_classification_report(y_true, oof_proba, threshold: float = 0.5) -> str:
     """Confusion matrix and classification report of the out-of-fold predictions, as text."""
     y_pred = (oof_proba >= threshold).astype(int)
     cm = pd.DataFrame(
-        confusion_matrix(y_true, y_pred), 
+        confusion_matrix(y_true, y_pred),
         index=["true 0", "true 1"],
         columns=["predicted 0", "predicted 1"]
     )
-    
+
     return (f"Out-of-fold predictions, development set (threshold {threshold}):\n\n"
             f"{cm.to_string()}\n\n{classification_report(y_true, y_pred, zero_division=0)}")
 

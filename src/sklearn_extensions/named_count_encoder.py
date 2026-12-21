@@ -1,3 +1,4 @@
+"""Count encoder that keeps column names, so explanations can name the original column."""
 import numpy as np
 from category_encoders import CountEncoder
 
@@ -10,6 +11,7 @@ class NamedCountEncoder(CountEncoder):
     """
 
     def get_feature_names_out(self, input_features=None):
+        """Keeps the input column names, so each encoded feature can be traced back to its column."""
         if input_features is None:
             return super().get_feature_names_out()
         return np.asarray(input_features, dtype=object)

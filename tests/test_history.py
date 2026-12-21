@@ -21,11 +21,13 @@ MIN_MATCH.update({"purchase_count_180d": 0.96, "spend_180d": 0.96, "purchase_cou
 
 @pytest.fixture(scope="module")
 def history() -> CustomerHistory:
+    """Customer history built from the project config."""
     return CustomerHistory(load_yaml_config())
 
 
 @pytest.fixture(scope="module")
 def backtest(history: CustomerHistory) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Rebuilds the history of every train.csv purchase from the earlier ones, next to the recorded values."""
     rebuilt, recorded = [], []
     for purchases in history.by_customer.values():
         for i in range(1, len(purchases)):
@@ -58,6 +60,7 @@ def test_new_customer_history_is_a_first_purchase(history: CustomerHistory) -> N
 
 
 def test_build_row_has_the_raw_schema(history: CustomerHistory) -> None:
+    """A built row has the columns of train.csv, for returning and new customers."""
     customer = next(iter(history.by_customer))
     row, _ = history.build_row("2025-03-01", {"total_amount_payable": 100.0}, customer_id=customer)
     assert list(row.columns) == history.raw_columns
@@ -73,8 +76,8 @@ def test_overrides_replace_history(history: CustomerHistory) -> None:
     """Checks that overrides replace history and reject unknown columns."""
     customer = next(iter(history.by_customer))
     row, _ = history.build_row(
-        "2025-03-01", 
-        {"total_amount_payable": 100.0}, 
+        "2025-03-01",
+        {"total_amount_payable": 100.0},
         customer_id=customer,
         overrides={"days_since_previous_purchase": 7}
     )
@@ -85,10 +88,10 @@ def test_overrides_replace_history(history: CustomerHistory) -> None:
 
 
 @pytest.mark.parametrize("overrides", [
-    {"purchase_count_90d": 25}, 
-    {"purchase_count_365d": 1}, 
+    {"purchase_count_90d": 25},
+    {"purchase_count_365d": 1},
     {"purchase_count_365d": 900},
-    {"days_since_previous_purchase": 200}, 
+    {"days_since_previous_purchase": 200},
     {"purchase_count_30d": 0}
 ])
 def test_what_if_values_survive_the_cleaning(history: CustomerHistory, overrides: dict[str, int]) -> None:
@@ -117,6 +120,7 @@ def test_contradictory_what_if_is_refused(history: CustomerHistory, overrides: d
 
 
 def test_no_what_if_changes_nothing(history: CustomerHistory) -> None:
+    """Without a what-if change, no history value is adjusted."""
     values = roll_forward(next(iter(history.by_customer.values())), pd.Timestamp("2026-01-01"))
     assert matching_history(values, values, set()) == {}
     assert matching_history(values, values, {"purchase_frequency"}) == {}

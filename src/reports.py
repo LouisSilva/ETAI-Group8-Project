@@ -1,3 +1,7 @@
+"""
+Run reports and scoreboard. Each training run writes a text report (settings, fold scores,
+tuning and held-out test scores) and adds one row to the task's runs.csv, so runs can be compared.
+"""
 from typing import Any, ClassVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,14 +52,17 @@ class BaseReport:
 
     @property
     def task_cfg(self) -> dict:
+        """Settings of this report's task in config.yaml."""
         return self.config["tasks"][self.task]
 
     @property
     def model_name(self) -> str:
+        """Name of the selected model."""
         return self.task_cfg["models"]["selected_model"]
 
     @property
     def final_scores(self) -> pd.DataFrame:
+        """Fold scores of the nested CV when tuning ran, otherwise of the untuned CV."""
         return (
             self.nested_scores
             if self.nested_scores is not None
@@ -137,6 +144,7 @@ class BaseReport:
         return []
 
     def __str__(self) -> str:
+        """The full text report: settings, floor, untuned and nested CV, tuning and held-out test scores."""
         cfg = self.task_cfg
         cv = self.config["cv"]
         settings = self.settings()
@@ -227,6 +235,7 @@ class ClassificationReport(BaseReport):
     oof_proba: np.ndarray | None = None
 
     def extra_sections(self) -> list[str]:
+        """Adds the out-of-fold classification report."""
         text = "DISABLED"
 
         if self.oof_true is not None and self.oof_proba is not None:
@@ -248,6 +257,7 @@ class RegressionReport(BaseReport):
 
     @property
     def model_name(self) -> str:
+        """Name of the selected model, with "(log target)" when the spend is modelled on a log scale."""
         name = super().model_name
 
         if self.task_cfg["models"].get("log_target"):
@@ -262,6 +272,7 @@ class Scoreboard:
     task: str
 
     def __init__(self, task: str, path: str | Path = "./results/runs.csv") -> None:
+        """Scoreboard of one task, read from its runs.csv."""
         self.task = task
         self.path = Path(path)
 
@@ -272,7 +283,7 @@ class Scoreboard:
         Tries to load previous runs from the CSV located at `self.path` into a DataFrame.
         It will create an empty DataFrame if the CSV doesn't exist."""
         self.runs = (
-            pd.read_csv(self.path, dtype={"run_id": str}) 
+            pd.read_csv(self.path, dtype={"run_id": str})
             if self.path.exists()
             else pd.DataFrame()
         )
@@ -304,8 +315,9 @@ class Scoreboard:
         ]
 
         return matching.sort_values("mean", ascending=False)[columns]
-    
+
     def __str__(self) -> str:
+        """The scoreboard as a text table."""
         if self.table.empty:
             return "No comparable runs."
 
@@ -317,7 +329,7 @@ class Scoreboard:
 
 
 def save_report(
-    path: str | Path, 
+    path: str | Path,
     report: BaseReport,
     scoreboard: Scoreboard | None = None
 ) -> Path:

@@ -1,3 +1,14 @@
+"""
+Command-line entry point of the project. Every task runs from here, without changing code:
+
+- `train classification` / `train regression`: from raw data to a saved model, with the report of
+  the cross-validation, the Optuna search and the held-out test scores;
+- `predict`: batch predictions for a CSV (the Kaggle submission and the spend predictions);
+- `client`: the client interface for one purchase, or a call list for a whole CSV;
+- `app`: the same client interface as a web app.
+
+All settings come from config.yaml; the README lists every command.
+"""
 from datetime import datetime
 from pathlib import Path
 import argparse
@@ -16,6 +27,12 @@ from src.evaluation import build_scorers, holdout_scores
 
 
 def train_classification(is_save_model_enabled: bool, model_path: Path | None) -> None:
+    """
+    Trains the classifier from the raw data: join, cleaning, row removals and engineered features,
+    then the experiment (floor, untuned and nested CV, Optuna search) on the development purchases.
+    The selected pipeline is scored once on the held-out test set, the report and scoreboard are
+    saved, and the final pipeline is refitted on every labelled purchase and saved.
+    """
     config = load_yaml_config()
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
 
@@ -33,11 +50,11 @@ def train_classification(is_save_model_enabled: bool, model_path: Path | None) -
     # Ratio features (EDA 2.5) and calendar features (EDA 2.1), computed row by row
     df_cleaned = add_features(df_cleaned, config["preprocessing"])
 
-    # Split the dataframe into features (X), and the targets (y_clf = the classification target, and y_reg = the regression target)
+    # Features and the two targets
     preprocessing_config = config["preprocessing"]
     X, y_clf, y_reg = split_features_target(df_cleaned, config)
 
-    # Create a development and test set for both the classification and regression task. 
+    # Development and held-out test sets, shared by both tasks.
     # Every decision uses the development set only; the test set stays locked
     X_dev, X_test, y_clf_dev, y_clf_test, y_reg_dev, y_reg_test = development_test_split(X, y_clf, y_reg, config["split"])
 
@@ -140,7 +157,7 @@ def train_regression(is_save_model_enabled: bool, model_path: Path | None) -> No
     # ----- Save report and scoreboard ----- #
     new_scoreboard_row = report.to_scoreboard_row()
     output_cfg = config["tasks"]["regression"]["output"]
-    
+
     results_dir = Path(output_cfg["results_dir"])
     scoreboard = Scoreboard(task="regression", path=results_dir / "runs.csv")
     scoreboard.save_score(new_scoreboard_row)
@@ -255,6 +272,7 @@ def run_app(args) -> None:
 
 
 def main() -> None:
+    """Command-line entry point: train, predict, client and app (every command is in the README)."""
     parser = argparse.ArgumentParser(
         description="ETAI Group 8 - Customer Repurchase Prediction"
     )
@@ -263,8 +281,8 @@ def main() -> None:
 
     # ----- Model Training Commands ----- #
     train_parser = commands.add_parser(
-        "train", 
-        aliases=["t"], 
+        "train",
+        aliases=["t"],
         help="Train a classification or regression model and tune its pipeline"
     )
     train_tasks = train_parser.add_subparsers(dest="task", required="True")
@@ -291,7 +309,7 @@ def main() -> None:
         parents=[train_options],
         help="Train the classification pipeline"
     ).set_defaults(func=lambda args: train_classification(
-        is_save_model_enabled=args.save, 
+        is_save_model_enabled=args.save,
         model_path=args.model_path))
 
     train_tasks.add_parser(
@@ -300,19 +318,11 @@ def main() -> None:
         parents=[train_options],
         help="Train the regression pipeline"
     ).set_defaults(func=lambda args: train_regression(
-        is_save_model_enabled=args.save, 
+        is_save_model_enabled=args.save,
         model_path=args.model_path))
 
-    # ----- predict.py Commands ----- #
-    # main.py predict <path to classification.joblib> <OPTIONAL: path to regression.joblib>
-
-    # Flags: 
-    # --output_probability => if present, will append the `proba__repeat_purchase_90d` column which has the classifiers prediction probability for each observation.
-    # --output_prediction => if present, will append the `repeat_purchase_90d` column which has the classifiers prediction for each observation.
-    # --output_regression => if present, will append the `spend_next_90d` column which has the regressors prediction for each observation.
-
-    # At least one of those flags must be present.
-    # If the --output_regression flag is used, then the argument <OPTIONAL: path to regression.joblib> must've been used too, so raise an error if --output_regression was used but no regression joblib was given. 
+    # ----- Predict command ----- #
+    # At least one --output_* flag is needed; --output_regression also needs the regressor path.
 
     predict_parser = commands.add_parser(
         "predict",
@@ -393,7 +403,7 @@ def main() -> None:
                     "  python main.py client --batch data/test.csv",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    
+
     who = client_parser.add_mutually_exclusive_group()
     who.add_argument("--customer", "-c", type=int, help="customer_id of a returning customer (history read from train.csv)")
     who.add_argument("--new", action="store_true", help="A new customer with no purchase history")

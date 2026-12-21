@@ -38,7 +38,7 @@ def apply_column_drops(df: pd.DataFrame, columns: list[str]) -> None:
 def apply_correct_types(df: pd.DataFrame, column_types: dict, date_format: str) -> None:
     """
     Converts all observations in a column to a specified type:
-    
+
         - Columns in `int_columns` get converted to the pandas Int64 type.
         - Columns in `date_columns` get converted to the date type using the specified date format.
     """
@@ -48,7 +48,7 @@ def apply_correct_types(df: pd.DataFrame, column_types: dict, date_format: str) 
 
     for col in column_types.get("date", []):
         if col not in df.columns: continue
-        
+
         stripped_values = df[col].astype("string").str.strip()
         df[col] = pd.to_datetime(stripped_values, format=date_format, errors="coerce")
 
@@ -97,17 +97,17 @@ def apply_domain_rules(df: pd.DataFrame, rules: dict) -> pd.DataFrame:
     for col, bounds in rules.items():
         if col not in df.columns:
             continue
-        
+
         numeric = pd.to_numeric(df[col], errors="coerce")
         lower_ok = numeric >= bounds["min"] if "min" in bounds else pd.Series(True, index=numeric.index)
         upper_ok = numeric <= bounds["max"] if "max" in bounds else pd.Series(True, index=numeric.index)
         violations = numeric.notna() & ~(lower_ok & upper_ok)
-        
+
         report_rows.append({"column": col, "rule": bounds, "violations": int(violations.sum())})
         # assigning NaN, even to no row, turns an integer column (e.g. ID) into floats
         if violations.any():
             df.loc[violations, col] = np.nan
-        
+
     return pd.DataFrame(report_rows)
 
 

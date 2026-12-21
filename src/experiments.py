@@ -1,3 +1,15 @@
+"""
+One training experiment per task, on the development set only. Each experiment scores, on the
+same chronological folds:
+
+1. a dummy model, the floor any model must beat;
+2. the pipeline with the settings of config.yaml (untuned);
+3. when tuning is on, nested cross-validation of the Optuna search (an honest estimate of
+   "tune, then refit"), then a final search on the whole development set.
+
+It returns the selected pipeline, unfitted, and its report. main.py then scores it once on the
+held-out test set and refits it on all the labelled data.
+"""
 import tempfile
 from time import perf_counter
 from dataclasses import dataclass
@@ -16,8 +28,8 @@ from .sklearn_extensions import CalendarHorizonSplit
 
 
 def feature_selection_details(
-    pipeline: Pipeline, 
-    X: pd.DataFrame, 
+    pipeline: Pipeline,
+    X: pd.DataFrame,
     y: pd.Series
 ) -> dict:
     """Inspect features selected when fitted on the development data."""
@@ -37,6 +49,7 @@ def feature_selection_details(
 
 @dataclass
 class ExperimentResult:
+    """The selected pipeline (unfitted), its report and, for regression, the out-of-fold predictions."""
     selected_pipeline: Pipeline
     report: BaseReport
     oof_predictions: np.ndarray | None = None   # out-of-fold predictions of the reported CV (regression: spend range)
@@ -95,14 +108,14 @@ def run_classification_experiment(
 
         # Baseline/floor CV
         floor_pipeline = build_pipeline(
-            preprocessing_config, 
+            preprocessing_config,
             {
                 "selected_model": "dummy_classifier",
                 "dummy_classifier": model_config["dummy_classifier"]
             },
             task="classification"
         )
-        
+
         floor_scores, _ = cross_validate_pipeline(
             floor_pipeline,
             X_dev,
@@ -193,8 +206,8 @@ def run_regression_experiment(
     """
     Regression counterpart of `run_classification_experiment`, for `spend_next_90d`: same
     chronological CV and tuning, on the development purchases with a known spend only. Settings
-    come from the `regression` section of config.yaml. Feature selection is off (VoteSelector
-    votes with classifiers). Returns an unfitted pipeline.
+    come from the `regression` section of config.yaml. Feature selection uses the regression
+    voters of VoteSelector (Lasso instead of logistic regression). Returns an unfitted pipeline.
     """
     print("Starting regression experiment...")
     t0 = perf_counter()
@@ -214,6 +227,7 @@ def run_regression_experiment(
     n_jobs = cv_config.get("n_jobs", 1)
 
     def calendar_cv(n_splits):
+        """Chronological splitter with the CV settings of config.yaml."""
         return CalendarHorizonSplit(
             date_column="purchase_date",
             horizon_length_days=cv_config["horizon_length_days"],
@@ -235,14 +249,14 @@ def run_regression_experiment(
 
         # Floor: a model predicting the training mean (or median) spend
         floor_pipeline = build_pipeline(
-            preprocessing_config, 
+            preprocessing_config,
             {
                 "selected_model": "dummy_regressor",
                 "dummy_regressor": model_config["dummy_regressor"]
             },
             task="regression"
         )
-        
+
         floor_scores, _ = cross_validate_pipeline(
             floor_pipeline, X_dev, y_reg_dev, outer_cv,
             {selection_metric: scorers[selection_metric]}, selection_metric, n_jobs,
