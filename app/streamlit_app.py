@@ -5,8 +5,9 @@ Client interface as a web app for the commercial team. Start it with `python mai
 Three tabs over the same core as the terminal command (src/client.py), so both always agree:
 1. Single purchase: a returning or new customer's purchase -> return probability, spend, expected value,
    recommended action and the reasons; what-if controls re-score it live.
-2. Customer profile: the customer's known purchases in train.csv.
-3. Call list: every purchase of test.csv (or an uploaded CSV) ranked for the commercial team.
+2. Customer profile: the customer's known purchases in train.csv, and a quick score of their next purchase.
+3. Call list: every purchase of test.csv (or an uploaded CSV) ranked for the commercial team, with
+   sorting and filters.
 """
 import os
 import sys
@@ -46,14 +47,21 @@ def euro(value: float) -> str:
     return f"EUR {value:,.0f}"
 
 
+def incentive_verdict(gain: float) -> str:
+    """One sentence on whether a retention incentive is worth it for this purchase."""
+    if gain > 0:
+        return f"A retention incentive is worth it: about {euro(gain)} of margin won back after its cost."
+    return f"A retention incentive is not worth it here: it would cost {euro(-gain)} more than the margin it brings back."
+
+
 def reasons_chart(reasons: list[dict]):
-    """Horizontal bars: the SHAP contribution of each reason (blue raises, grey lowers)."""
+    """Horizontal bars: how much each reason pushes the prediction up (blue) or down (grey), from SHAP."""
     fig, ax = plt.subplots(figsize=(6, 0.55 * len(reasons) + 0.6))
     labels = [reason_label(r) for r in reasons][::-1]
     values = [r["shap"] for r in reasons][::-1]
     ax.barh(labels, values, color=["#2f6fde" if v > 0 else "#9aa0a6" for v in values])
     ax.axvline(0, color="#5f6368", linewidth=0.8)
-    ax.set_xlabel("SHAP contribution (right = raises, left = lowers)", fontsize=9)
+    ax.set_xlabel("<- pushes the prediction down     |     pushes it up ->", fontsize=9)
     ax.tick_params(labelsize=9)
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
@@ -80,6 +88,16 @@ except ModelsNotFoundError as error:
     st.error(str(error))
     st.stop()
 history = client.history
+
+with st.expander("How to read the results"):
+    st.markdown(
+        f"- **Repeat purchase within 90 days**: the chance that the customer buys again within 90 days. "
+        f"At {client.settings['threshold']:.0%} or more, they are counted as returning.\n"
+        "- **Spend if they return**: what they are expected to spend in those 90 days, with a likely range.\n"
+        "- **Expected value**: chance of returning x spend, the value of the customer for the next 90 days.\n"
+        "- **Why**: the facts about the purchase that move each prediction most, up or down.\n"
+        "- **Recommendation**: the commercial segment and what to do, based on both predictions."
+    )
 
 customers = sorted(history.by_customer, key=lambda c: -len(history.purchases(c)))
 tab_single, tab_profile, tab_list = st.tabs(["Single purchase", "Customer profile", "Call list"])
@@ -164,11 +182,10 @@ with tab_single:
 
         st.subheader(f"Recommendation: {result.segment}")
         st.write(result.action)
-        gain = result.incentive_gain
-        st.caption(f"A retention incentive {'pays for itself' if gain > 0 else 'does not pay for itself'}: "
-                   f"expected margin won back minus its cost = {euro(gain)} "
-                   f"(assumptions in config.yaml: margin {client.settings['margin_rate']:.0%}, "
-                   f"cost {euro(client.settings['incentive_cost'])}, uplift {client.settings['incentive_uplift']:.0%}).")
+        st.write(incentive_verdict(result.incentive_gain))
+        st.caption(f"Assumptions (config.yaml): an incentive costs {euro(client.settings['incentive_cost'])}, raises the "
+                   f"chance of returning by {client.settings['incentive_uplift']:.0%}, and the margin is "
+                   f"{client.settings['margin_rate']:.0%} of the spend.")
 
         r1, r2 = st.columns(2)
         with r1:
@@ -201,6 +218,23 @@ with tab_profile:
     st.markdown("**Purchases by month** (the company's volume peaks in Mar, Jul and Nov)")
     st.bar_chart(months.rename("purchases"), sort=False)
 
+    st.markdown("**Their next purchase**")
+    last_known = pd.Timestamp(profile["last_known_purchase"])
+    n1, n2 = st.columns(2)
+    next_date = n1.date_input("Date", value=(last_known + pd.Timedelta(days=30)).date(), key="profile_date")
+    next_amount = n2.number_input("Amount payable (EUR)", min_value=0.0, step=10.0, key="profile_amount",
+                                  value=round(float(profile["average_basket"]), 2))
+    try:
+        quick = client.score_purchase(next_date, {"total_amount_payable": next_amount}, chosen, explain=False)
+        q1, q2, q3 = st.columns(3)
+        q1.metric("Repeat purchase within 90 days", f"{quick.probability:.0%}")
+        q2.metric("Spend if they return", euro(quick.spend_if_return))
+        q3.metric("Expected value", euro(quick.expected_value))
+        st.write(f"**{quick.segment}**: {quick.action}")
+        st.caption("The Single purchase tab gives the reasons and the what-if controls for this customer.")
+    except ValueError as error:
+        st.error(str(error))
+
 # ----- 3. Call list ----- #
 with tab_list:
     st.write("Every purchase scored and ranked for the commercial team: win-backs first, by the value at risk.")
@@ -211,8 +245,21 @@ with tab_list:
     counts = calls.groupby("segment").agg(purchases=("ID", "size"), value_at_risk=("value_at_risk", "sum"),
                                           expected_value=("expected_value", "sum")).round(0)
     st.dataframe(counts, width="content")
-    segments = st.multiselect("Segments", list(counts.index), default=[s for s in ["Win back", "Protect (VIP)"] if s in counts.index])
+    f1, f2, f3 = st.columns([2, 2, 1])
+    segments = f1.multiselect("Segments", list(counts.index),
+                              default=[s for s in ["Win back", "Protect (VIP)"] if s in counts.index])
+    low, high = f2.slider("Chance of returning", 0.0, 1.0, (0.0, 1.0), step=0.05)
+    only_incentive = f3.checkbox("Incentive worth it only")
+    sort_by = st.selectbox("Sort by", ["Recommended order", "value_at_risk", "expected_value", "probability",
+                                       "spend_if_return"])
+
     shown = calls[calls["segment"].isin(segments)] if segments else calls
+    shown = shown[shown["probability"].between(low, high)]
+    if only_incentive:
+        shown = shown[shown["incentive_pays"]]
+    if sort_by != "Recommended order":
+        shown = shown.sort_values(sort_by, ascending=False)
+    st.caption(f"{len(shown)} purchases shown.")
     st.dataframe(shown[["ID", "customer_id", "purchase_date", "probability", "spend_if_return", "expected_value",
                         "value_at_risk", "segment", "action", "incentive_pays", "main_reason"]], hide_index=True)
     st.download_button("Download the call list (CSV)", shown.to_csv(index=False).encode(), "call_list.csv", "text/csv")
