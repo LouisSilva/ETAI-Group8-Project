@@ -1,3 +1,64 @@
+# Everything & Then Some: Will They Return, and How Much Will They Spend?
+
+ETAI 2026/27, Group 8.
+
+After each purchase, Everything & Then Some wants to know two things: will the customer buy again within 90 days, and if so, how much will they spend? This repository answers both with two machine-learning pipelines, trained and run from the terminal, and a client interface that the commercial team can use for any new purchase.
+
+Everything is driven by `config.yaml`: paths, cleaning rules, preprocessing, models, hyperparameters and tuning options. Nothing in the code needs to change to run the project.
+
+## How the project answers each objective
+
+**1. Data exploration and cleaning** (`notebooks/EDA.ipynb`, Part I; `src/cleaning.py`, `src/diagnostics.py`)
+We checked the raw data column by column and found placeholder values (1,000,000,000), sign errors, impossible codes, values that contradict other columns, and empty and duplicate rows. Each problem is first detected with a function from `src/diagnostics.py`, then fixed by a rule stored in `config.yaml → cleaning`. `clean_dataset` applies the same rules to `train.csv`, `test.csv` and any new purchase; the notebook checks that it reproduces the step-by-step cleaning exactly. Only the training data loses rows (the empty ones and the duplicates).
+
+**2. Classification** (`notebooks/EDA.ipynb`, Part II; `src/experiments.py`, `src/tuning.py`, `src/model.py`)
+Part II of the EDA notebook studies the clean data to decide how it should be prepared: validation, column removal, missing values, outliers, feature engineering, encoding, scaling and feature selection. Each section ends with the options it leaves open, and those options are searched by Optuna together with the model and its hyperparameters.
+
+- *Assessment:* the data is ordered in time, so validation is chronological. The newest 10% of purchases form a held-out test set, separated by a 90-day gap, and the models are compared with nested cross-validation over five expanding time folds. A dummy model gives the floor to beat.
+- *Metric:* the classes are close to balanced (56% return), so models are selected on F1, with ROC-AUC, accuracy and the others reported alongside.
+- *Models searched:* XGBoost, histogram gradient boosting, gradient boosting, an oblique random forest and logistic regression (decision tree, random forest and AdaBoost are also available in `config.yaml`).
+- *Preprocessing and features:* imputation, scaling and encoding are fitted inside each training fold. Five ratio features (purchase frequency, trends, discount and margin rates) and four calendar features are added.
+- *Feature selection:* `VoteSelector` (`src/sklearn_extensions/`): a random forest, gradient boosting and an L1 model vote for the features they find useful, inside each fold. Optuna decides whether to use it and how many votes are needed.
+
+**3. Kaggle** (`main.py predict`)
+The submission is the output of the saved classifier on `test.csv`, in the order of `sample_submission.csv`. The submitted file is in `results/current_kaggle_submission/` with the report of the run that produced it.
+
+**4. Regression** (`src/experiments.py`, `main.py train regression`)
+The spend is very skewed, so the regressor is fitted on the log of the spend and its predictions are converted back to euros. It is trained only on purchases followed by a return, since spend is only defined for those, with the same chronological validation and Optuna search as the classifier. Four regressors are searched: histogram gradient boosting, XGBoost, random forest and ridge. Models are selected on MAE, and RMSE and R² are reported on the held-out customers who actually returned. The two predictions are kept coherent: a spend is only given for purchases the classifier predicts as returning.
+
+**5. Deployment** (`main.py`, `src/client.py`, `app/streamlit_app.py`)
+Training, batch prediction and the client interface all run from `main.py`. For one purchase, the client gives the probability and decision of a return, the expected spend with a likely range, and the main reasons behind both. It works for returning customers (their history is rebuilt from `train.csv`) and for new customers. It can also score a whole file into a ranked call list for the commercial team, and the same interface exists as a web app.
+
+**6. Explainability and open-ended section** (`notebooks/Explainability.ipynb`, `src/explain.py`, `src/analysis.py`)
+Both models are explained globally and for individual customers with SHAP, with LIME as a cross-check. We then test whether the predictions can be trusted for decisions: whether the probabilities are calibrated, whether the spend range covers the real spend as often as it should, whether the commercial segments separate real behaviour, which decision threshold makes most sense for a campaign, and how much the incentive assumptions matter. The notebook ends with what this means for the business.
+
+## Repository layout
+
+```
+config.yaml            every setting: paths, cleaning rules, preprocessing, models, tuning, client
+main.py                command-line entry point: train, predict, client, app
+src/
+  data.py, cleaning.py, diagnostics.py      loading, the join with clientes.csv, cleaning
+  preprocessing.py                          engineered features, split, preprocessing steps
+  model.py                                  model registry and pipeline construction
+  experiments.py, tuning.py, evaluation.py  nested CV, Optuna search, scores
+  reports.py                                run reports and scoreboard
+  predict.py                                batch prediction
+  client.py, history.py, explain.py         client interface, customer history, SHAP reasons
+  analysis.py, visualisation.py             helpers for the notebooks
+  sklearn_extensions/                       our own pipeline steps: time-based CV split,
+                                            anomaly score, outlier removal, vote selector,
+                                            count encoder
+app/streamlit_app.py   web version of the client interface
+notebooks/             EDA.ipynb (objectives 1, 2, 4), Explainability.ipynb (objective 6)
+examples/              JSON inputs for the client interface
+tests/                 unit tests (pytest)
+data/                  train.csv, test.csv, clientes.csv, sample_submission.csv
+models/                current_classification.joblib, current_regression.joblib (the models behind
+                       our final results); new training runs are saved here too
+results/               current_kaggle_submission/ (our submitted file and its run report)
+```
+
 # Environment Setup
 
 The project uses **[uv](https://docs.astral.sh/uv/)** as the standard way to manage Python and
@@ -123,7 +184,11 @@ To train the regression model (spend in the next 90 days, for customers who retu
 python main.py train regression
 ```
 
-Every run writes a report to `results/` (`run_<id>.txt` for classification, `run_<id>_regression.txt` for regression) and adds a row to `results/runs.csv` (the scoreboard). Models are saved to `models/classification.joblib` and `models/regression.joblib` (paths set under `output:` in `config.yaml`). Add `--no-save` to skip saving the model.
+Each run cleans the data, runs the nested cross-validation and the Optuna search (150 trials), scores the held-out test set once, then refits on all the data. Depending on the machine, a run takes from a few minutes to about half an hour.
+
+Every run writes a report to `results/<task>/run_<id>.txt` (settings, fold scores, tuning, held-out test scores) and adds a row to the scoreboard `results/<task>/runs.csv`. Models are saved to `models/classification.joblib` and `models/regression.joblib` (paths set under `output:` in `config.yaml`); the regression run also saves the spend range used by the client (`models/regression_spend_range.json`). Add `--no-save` to skip saving the model.
+
+The models behind our final results are committed as `models/current_classification.joblib` and `models/current_regression.joblib`: use these paths in the predict commands below to reproduce our predictions without retraining.
 
 ## Predict Command
 
@@ -253,7 +318,7 @@ models they were written for.
 
 ## Tests
 
-`tests/test_analysis.py` checks the explainability helpers (LIME directions, calibration bins,
+`tests/test_features.py` checks the calendar features. `tests/test_analysis.py` checks the explainability helpers (LIME directions, calibration bins,
 coverage, segment back-test, seeded refits). `tests/test_explain.py` checks that the reasons name the
 right column and value for every encoder and kind of model. `tests/test_history.py` checks that the client
 rebuilds a customer's history the same way the dataset does: every `train.csv` purchase is rebuilt
