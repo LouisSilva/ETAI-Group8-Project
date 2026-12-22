@@ -25,3 +25,5 @@ results/*
 !results/regression_predictions.csv
 
 .ipynb_checkpoints/
+
+Group08_ETAI_2627.zip
