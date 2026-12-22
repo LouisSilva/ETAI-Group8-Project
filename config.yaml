@@ -188,11 +188,11 @@ preprocessing:
     "client_municipality", "client_city", "client_postal_area", "client_postal_code", "client_street",
     "client_address", "client_company_name", "client_customer_since_year"]
 
-  encoder: "target"
+  encoder: "count"
   scaler: "robust"
 
   numeric_imputation:
-    selected_imputer: "iterative"   # options: simple_imputer, knn, iterative, random_forest
+    selected_imputer: "simple_imputer"   # options: simple_imputer, knn, iterative, random_forest
 
     simple_imputer:
       # Options: "mean", "median", "most_frequent" or "constant" (fill_value, 0 by default)
@@ -305,22 +305,22 @@ tasks:
 
       # Tuned by Optuna
       xgboost:
-        n_estimators: 50
-        learning_rate: 0.13655185748364493
-        max_depth: 4
-        min_child_weight: 45.752654207968426
-        subsample: 0.6931647874210543
-        colsample_bytree: 0.714206030307951
-        reg_lambda: 0.26539378051293755
-        reg_alpha: 5.498043668043458
-        gamma: 1.895317542491458
-        colsample_bylevel: 0.8057280082887055
-        colsample_bynode: 0.9812588080609177
-        max_bin: 380
-        grow_policy: 'depthwise'
-        sampling_method: 'gradient_based'
-        max_delta_step: 5
-        scale_pos_weight: 1.5429704831342048
+        n_estimators: 109
+        learning_rate: 0.016634285644189412
+        max_depth: 5
+        min_child_weight: 9.111629146108797
+        subsample: 0.7175600227187873
+        colsample_bytree: 0.9184733152758208
+        reg_lambda: 0.21826719584663723
+        reg_alpha: 0.056579755786110464
+        gamma: 3.910015270193822
+        colsample_bylevel: 0.7853070314972852
+        colsample_bynode: 0.9474447522447056
+        max_bin: 259
+        grow_policy: 'lossguide'
+        sampling_method: 'uniform'
+        max_delta_step: 1
+        scale_pos_weight: 1.249403835019307
         random_state: 42
         n_jobs: -1
 
@@ -334,20 +334,20 @@ tasks:
     # DBSCAN removes outlying rows from the TRAINING rows of each fold only (EDA 2.4); every row is still predicted.
     # eps = the eps_quantile of the distances to the min_samples-th nearest neighbour.
     outlier_removal:
-      enabled: false
+      enabled: true
       eps_quantile: 0.95
       min_samples: 10
 
     feature_selection:
       enabled: true
-      min_votes: 2
+      min_votes: 1
       lasso_C: 0.01
       random_state: 42
       search_spaces:
         select__min_votes: {type: int, low: 1, high: 3}
 
     tuning:
-      enabled: true
+      enabled: false
       n_trials: 150
       random_state: 42
 
@@ -450,6 +450,16 @@ tasks:
         n_jobs: -1
 
       hist_gradient_boosting:
+        loss: "squared_error"
+        learning_rate: 0.029055356246625644
+        max_iter: 167
+        max_leaf_nodes: 7
+        max_depth: null
+        min_samples_leaf: 6
+        l2_regularization: 0.000004344071572391596
+        max_features: 1.0
+        max_bins: 255
+        early_stopping: "auto"
         random_state: 42
 
       xgboost:
